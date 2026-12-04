@@ -1,6 +1,6 @@
 # WBJIT Bill Print, Submit & Auto-Refresh Suite (`WBJIT_AUTOMATOR.js`)
 
-A Tampermonkey userscript (**v2.2**) for automating repetitive billing workflows and keeping sessions active on the **West Bengal IFMS (WBIFMS) JIT-Billing / e-Billing** portal. It provides a floating, draggable, tabbed control panel (which **starts minimized**) with three modules: **BILL PRINT**, **BILL SUBMIT**, and **AUTO REFRESH**.
+A Tampermonkey userscript (**v2.3**) for automating repetitive billing workflows and keeping sessions active on the **West Bengal IFMS (WBIFMS) JIT-Billing / e-Billing** portal. It provides a floating, draggable, tabbed control panel (which **starts minimized** with a **live status dot**) with three modules: **BILL PRINT**, **BILL SUBMIT**, and **AUTO REFRESH**.
 
 ---
 
@@ -11,7 +11,7 @@ A Tampermonkey userscript (**v2.2**) for automating repetitive billing workflows
 - **Live Search & Filtering**: Filter scanned bills in real time by bill number, date, reference number, or page tag (e.g., `P2`).
 - **Smart Select All**: Toggling **Select All** applies to currently visible (filtered) bills and reflects indeterminate state when partially selected.
 - **Stop Anytime**: A shared **Stop** button halts the active batch cleanly after the current step finishes.
-- **SPA-Aware Floating UI (Starts Minimized)**: Mounts across all logged-in JIT-Billing pages (`app-sidebar-menu`, `ebilling-generated-bills`, and `app-process-advice`) and starts collapsed (`+` to expand) so it stays out of the way until needed.
+- **SPA-Aware Floating UI (Starts Minimized + Live Status Dot)**: Mounts across all logged-in JIT-Billing pages (`app-sidebar-menu`, `ebilling-generated-bills`, and `app-process-advice`) and starts collapsed (`+` to expand) so it stays out of the way until needed. A header status dot stays visible even when minimized—gray when idle, pulsing green with a task tooltip (`Scanning bills...`, `BILL PRINT running`, `BILL SUBMIT running`, `AUTO REFRESH active`) while active.
 
 ### Module 1: `BILL PRINT` (Merge & Open PDF)
 - **Configurable Document Types**: Choose which PDFs to include per bill:
@@ -67,7 +67,7 @@ A Tampermonkey userscript (**v2.2**) for automating repetitive billing workflows
 ## Usage
 
 1. Log in to the WBIFMS portal and open any logged-in JIT-Billing page (e.g., **JIT-Billing → Bill List** at `/ebilling/generated-jit-bill`).
-2. The **WBJIT Bill Suite (v2.2)** header bar will appear minimized in the top-right corner; click `+` to expand it (you can drag it by its header or minimize it with `−`).
+2. The **WBJIT Bill Suite (v2.3)** header bar will appear minimized in the top-right corner (with a live status dot indicating idle/active state); click `+` to expand it (you can drag it by its header or minimize it with `−`).
 3. For **BILL PRINT** or **BILL SUBMIT**, click **Scan All Pages** on the Bill List page to load all bills across every page into the checklist.
 4. Optionally filter bills using the search box and check/uncheck the bills you want to process.
 

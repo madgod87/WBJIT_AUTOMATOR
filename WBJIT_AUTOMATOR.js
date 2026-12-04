@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WBJIT Bill Print, Submit & Auto-Refresh Suite
 // @namespace    http://tampermonkey.net/
-// @version      2.2
-// @description  Three-module WBJIT tool: BILL PRINT, BILL SUBMIT, and background-safe AUTO REFRESH (starts minimized)
+// @version      2.3
+// @description  Three-module WBJIT tool: BILL PRINT, BILL SUBMIT, and background-safe AUTO REFRESH (starts minimized with live status dot)
 // @match        *://*.wbifms.gov.in/*
 // @match        *://wbifms.gov.in/*
 // @match        *://*.wb.gov.in/*
@@ -15,7 +15,7 @@
 (function () {
     'use strict';
 
-    console.log('[WBJIT Suite] Script v2.2 loaded on:', window.location.href);
+    console.log('[WBJIT Suite] Script v2.3 loaded on:', window.location.href);
 
     const TARGET_OPTIONS = [
         'TR 26A PDF',
@@ -306,7 +306,7 @@
     }
 
     // =========================================================
-    // 3. FLOATING DRAGGABLE UI (STARTS MINIMIZED, 3 TABS)
+    // 3. FLOATING DRAGGABLE UI (STARTS MINIMIZED + LIVE STATUS DOT)
     // =========================================================
     function createUI() {
         if (document.getElementById('wbjit-suite-box')) return;
@@ -333,6 +333,24 @@
                     background: #0f172a; padding: 9px 12px; cursor: move;
                     display: flex; justify-content: space-between; align-items: center;
                     font-weight: 600; border-bottom: 1px solid #334155; user-select: none;
+                }
+                .wbjit-header-title {
+                    display: flex; align-items: center; gap: 8px;
+                }
+                #wbjit-live-dot {
+                    width: 9px; height: 9px; border-radius: 50%;
+                    background: #475569; display: inline-block; flex-shrink: 0;
+                    transition: background 0.2s ease;
+                }
+                #wbjit-live-dot.running {
+                    background: #22c55e;
+                    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7);
+                    animation: wbjit-pulse 1.5s infinite;
+                }
+                @keyframes wbjit-pulse {
+                    0%   { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.75); }
+                    70%  { box-shadow: 0 0 0 7px rgba(34, 197, 94, 0); }
+                    100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
                 }
                 #wbjit-tabs {
                     display: none; background: #0f172a; border-bottom: 1px solid #334155;
@@ -413,7 +431,10 @@
                 }
             </style>
             <div id="wbjit-header">
-                <span>WBJIT Bill Suite (v2.2)</span>
+                <div class="wbjit-header-title">
+                    <span id="wbjit-live-dot" title="Idle"></span>
+                    <span>WBJIT Bill Suite (v2.3)</span>
+                </div>
                 <button id="wbjit-toggle" title="Expand/Minimize">+</button>
             </div>
             <div id="wbjit-tabs">
@@ -587,6 +608,13 @@
         if (el) el.textContent = msg;
     }
 
+    function setLiveDot(active, tooltipText = 'Idle') {
+        const dot = document.getElementById('wbjit-live-dot');
+        if (!dot) return;
+        dot.classList.toggle('running', active);
+        dot.title = tooltipText;
+    }
+
     function updateRetryButtons() {
         const rp = document.getElementById('wbjit-retry-print');
         if (rp) {
@@ -600,12 +628,13 @@
         }
     }
 
-    function setRunningUI(running) {
+    function setRunningUI(running, jobLabel = 'Running...') {
         isRunning = running;
         document.getElementById('wbjit-start-print').style.display = running ? 'none' : 'block';
         document.getElementById('wbjit-start-submit').style.display = running ? 'none' : 'block';
         document.getElementById('wbjit-start-refresh').style.display = running ? 'none' : 'block';
         document.getElementById('wbjit-stop').style.display = running ? 'block' : 'none';
+        setLiveDot(running, running ? jobLabel : 'Idle');
         updateRetryButtons();
     }
 
@@ -619,6 +648,7 @@
             return;
         }
         isRunning = true;
+        setLiveDot(true, 'Scanning bills...');
         scannedBills = [];
 
         const listEl = document.getElementById('wbjit-bill-list');
@@ -678,6 +708,7 @@
             setStatus(`Scanned ${scannedBills.length} bills across ${pageNum} page(s).`);
         } finally {
             isRunning = false;
+            setLiveDot(false, 'Idle');
         }
     }
 
@@ -778,7 +809,7 @@
 
         shouldStop = false;
         isCapturing = true;
-        setRunningUI(true);
+        setRunningUI(true, 'BILL PRINT running');
 
         const newFailures = [];
         const processedBills = new Set();
@@ -935,7 +966,7 @@
 
         shouldStop = false;
         isCapturing = false;
-        setRunningUI(true);
+        setRunningUI(true, 'BILL SUBMIT running');
 
         const newFailures = [];
         let submittedCount = 0;
@@ -1048,7 +1079,7 @@
         if (isRunning) return;
         shouldStop = false;
         isCapturing = false;
-        setRunningUI(true);
+        setRunningUI(true, 'AUTO REFRESH active');
 
         let cycle = 0;
 
