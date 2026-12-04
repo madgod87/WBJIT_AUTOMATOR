@@ -1,0 +1,97 @@
+# WBJIT Bill Print & Submit Suite (`WBJIT_AUTOMATOR.js`)
+
+A Tampermonkey userscript (**v2.1**) for automating repetitive billing workflows on the **West Bengal IFMS (WBIFMS) JIT-Billing / e-Billing** portal. It provides a floating, draggable, tabbed control panel with two modules: **BILL PRINT** (batch PDF fetching and merging) and **BILL SUBMIT** (automated multi-step verification and forwarding to Treasury).
+
+---
+
+## Features
+
+### Shared Bill Scanner & Selector
+- **Scan All Pages**: Automatically paginates through the **Generated Bills** table (`ebilling-generated-bills`) from Page 1 to the last page, indexing every bill's **Bill No**, **Bill Date**, **Reference No**, and **Page Tag** (`P1`, `P2`, ...), then returns to Page 1.
+- **Live Search & Filtering**: Filter scanned bills in real time by bill number, date, reference number, or page tag (e.g., `P2`).
+- **Smart Select All**: Toggling **Select All** applies to currently visible (filtered) bills and reflects indeterminate state when partially selected.
+- **Stop Anytime**: A shared **Stop** button halts the active batch cleanly after the current step finishes.
+- **SPA-Aware Floating UI**: Stays mounted across Angular route transitions between the Generated Bills list (`ebilling-generated-bills`) and the Bill Verification page (`app-process-advice`).
+
+### Module 1: `BILL PRINT` (Merge & Open PDF)
+- **Configurable Document Types**: Choose which PDFs to include per bill:
+  - `TR 26A PDF`
+  - `BILL DETAILS`
+  - `ECS`
+  - `VOUCHER DETAILS`
+- **Silent New-Tab Interception**: Temporarily intercepts `window.open` and `HTMLAnchorElement.prototype.click` during capture so PDFs are fetched in the background with your active session (`credentials: 'include'`) without spawning dozens of browser tabs.
+- **PDF Validation & Merging**: Validates the `%PDF-` header on each response and merges all captured documents in bill-by-bill order using [`pdf-lib`](https://pdf-lib.js.org/).
+- **Blank Separator Pages**: Automatically inserts a blank separator page (sized to match the last page of the preceding bill, defaulting to A4) between consecutive bills for convenient duplex printing.
+- **Popup-Safe Output**: Automatically opens the merged PDF in a new tab and provides **Open Merged PDF** and **Download PDF** (`WBJIT_Merged_Bills_YYYY-MM-DD.pdf`) buttons in case the browser blocks pop-ups.
+- **Retry Failed**: Tracks any failed PDF fetches with their failure reason and lets you re-run only the failed items and re-merge.
+
+### Module 2: `BILL SUBMIT` (Verify Steps 2–6 & Forward)
+- **Confirmation Prompt**: Prompts for confirmation before submitting the selected bills.
+- **End-to-End Per-Bill Workflow**:
+  1. Locates the bill across paginated table pages.
+  2. Opens the row action menu (`...`) and clicks **View Bill**.
+  3. Waits for the verification view (`app-process-advice`) and loader (`ngx-ui-loader`) to finish.
+  4. Sequentially clicks and verifies workflow steps **2 → 3 → 4 → 5 → 6**.
+  5. Clicks **Forward To Treasury**, confirms the SweetAlert2 dialog, and dismisses the success modal (**OK**).
+  6. Unchecks the submitted bill in the checklist and returns to the **Bill List** via the sidebar (`JIT-Billing` → `Bill List`).
+- **Error Recovery & Retry**: If a bill fails mid-flow, the script logs the reason, attempts to navigate back to the Bill List before continuing to the next bill, and enables **Retry Failed (N)** for failed bills.
+
+---
+
+## Installation
+
+1. Install a userscript manager extension in your browser (e.g., **Tampermonkey** for Chrome, Edge, or Firefox).
+2. Create a new userscript in Tampermonkey and paste the contents of [`WBJIT_AUTOMATOR.js`](./WBJIT_AUTOMATOR.js) (or import it directly).
+3. Save the script.
+
+### Script Metadata & Dependencies
+- **Target URLs (`@match`)**:
+  - `*://*.wbifms.gov.in/*`
+  - `*://wbifms.gov.in/*`
+  - `*://*.wb.gov.in/*`
+  - `*://*/*/ebilling/*`
+  - `*://*/ebilling/*`
+- **External Library (`@require`)**: `https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js` (`pdf-lib@1.17.1`)
+- **Permissions (`@grant`)**: `unsafeWindow` (used to intercept `window.open` during PDF capture)
+
+---
+
+## Usage
+
+1. Log in to the WBIFMS portal and navigate to **JIT-Billing → Bill List** (`/ebilling/generated-jit-bill`).
+2. The **WBJIT Bill Suite (v2.1)** floating panel will appear in the top-right corner (you can drag it by its header or minimize it with `−`).
+3. Click **Scan All Pages** to load all bills across every page into the checklist.
+4. Optionally filter bills using the search box and check/uncheck the bills you want to process.
+
+### Printing / Merging PDFs
+1. Switch to the **BILL PRINT** tab.
+2. Check the PDF types you want to include (`TR 26A PDF`, `BILL DETAILS`, `ECS`, `VOUCHER DETAILS`).
+3. Click **Merge & Open PDF**.
+4. Once complete, view the merged PDF in the newly opened tab or use **Open Merged PDF** / **Download PDF**.
+5. If any items fail, click **Retry Failed** to fetch the missing PDFs and rebuild the merged file.
+
+### Submitting Bills to Treasury
+1. Switch to the **BILL SUBMIT** tab.
+2. Select the bills to forward and click **Submit Selected Bills**.
+3. Confirm the prompt to begin automated verification and forwarding.
+4. Review the status log when finished; use **Retry Failed** if any bills encountered errors or timeouts.
+
+---
+
+## Configuration
+
+Timing and document options are defined at the top of [`WBJIT_AUTOMATOR.js`](./WBJIT_AUTOMATOR.js):
+
+| Constant | Default | Description |
+| --- | --- | --- |
+| `TARGET_OPTIONS` | `['TR 26A PDF', 'BILL DETAILS', 'ECS', 'VOUCHER DETAILS']` | PDF dropdown options to fetch and merge |
+| `PDF_TIMEOUT_MS` | `20000` | Timeout (ms) waiting for each PDF URL/blob capture |
+| `PAGE_TIMEOUT_MS` | `12000` | Timeout (ms) waiting for table pagination |
+| `STEP_TIMEOUT_MS` | `15000` | Timeout (ms) waiting for UI elements, steps, and loaders |
+| `STEP_DELAY_MS` | `600` | Delay (ms) between consecutive PDF fetches |
+
+---
+
+## Disclaimer
+
+This tool automates UI interactions on the WBIFMS e-Billing portal. Always verify a single bill first after portal updates, and review your bills before confirming batch submission to Treasury.
