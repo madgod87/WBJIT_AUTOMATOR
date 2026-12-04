@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         WBJIT Bill Print & Submit Suite
+// @name         WBJIT Bill Print, Submit & Auto-Refresh Suite
 // @namespace    http://tampermonkey.net/
-// @version      2.1
-// @description  Two-module WBJIT tool: BILL PRINT (merge 4 PDFs with blank separator) and BILL SUBMIT (auto-verify steps 2-6, Forward to Treasury, and return via sidebar)
+// @version      2.2
+// @description  Three-module WBJIT tool: BILL PRINT, BILL SUBMIT, and background-safe AUTO REFRESH (starts minimized)
 // @match        *://*.wbifms.gov.in/*
 // @match        *://wbifms.gov.in/*
 // @match        *://*.wb.gov.in/*
@@ -15,7 +15,7 @@
 (function () {
     'use strict';
 
-    console.log('[WBJIT Suite] Script v2.1 loaded on:', window.location.href);
+    console.log('[WBJIT Suite] Script v2.2 loaded on:', window.location.href);
 
     const TARGET_OPTIONS = [
         'TR 26A PDF',
@@ -28,8 +28,9 @@
     const PAGE_TIMEOUT_MS = 12000;
     const STEP_TIMEOUT_MS = 15000;
     const STEP_DELAY_MS = 600;
+    const REFRESH_INTERVAL_SEC = 30;
 
-    let activeTab = 'print'; // 'print' | 'submit'
+    let activeTab = 'print'; // 'print' | 'submit' | 'refresh'
     let isRunning = false;
     let shouldStop = false;
     let captureResolver = null;
@@ -43,7 +44,7 @@
     let lastMergedUrl = null;
 
     // BILL SUBMIT state
-    let failedSubmitBills = []; // [{ billNo, reason }]
+    let failedSubmitBills = [];
 
     // =========================================================
     // 1. INTERCEPT NEW-TAB PDF OPENS (window.open & <a>.click)
@@ -76,10 +77,10 @@
             };
             return {
                 location: mockLocation,
-                focus: () => {},
-                close: () => {},
+                focus: () => { },
+                close: () => { },
                 closed: false,
-                document: { write: () => {}, close: () => {} }
+                document: { write: () => { }, close: () => { } }
             };
         }
         return originalWindowOpen(url, target, features);
@@ -94,10 +95,50 @@
     };
 
     // =========================================================
-    // 2. COMMON & PAGINATION HELPERS
+    // 2. COMMON, BACKGROUND TIMER & SIDEBAR HELPERS
     // =========================================================
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const pdfKey = (billNo, optName) => `${billNo}::${optName}`;
+
+    // Web Worker timer avoids Chrome/Edge throttling in background tabs or minimized windows
+    function backgroundWaitSeconds(totalSec, onTick) {
+        return new Promise((resolve) => {
+            let remaining = totalSec;
+            if (onTick) onTick(remaining);
+
+            let worker = null;
+            let blobUrl = null;
+            let fallbackTimer = null;
+
+            const cleanup = () => {
+                if (worker) { worker.terminate(); worker = null; }
+                if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; }
+                if (fallbackTimer) { clearInterval(fallbackTimer); fallbackTimer = null; }
+                resolve();
+            };
+
+            const handleTick = () => {
+                if (shouldStop) return cleanup();
+                remaining--;
+                if (remaining <= 0) return cleanup();
+                if (onTick) onTick(remaining);
+            };
+
+            try {
+                const code = `setInterval(function() { self.postMessage('tick'); }, 1000);`;
+                const blob = new Blob([code], { type: 'application/javascript' });
+                blobUrl = URL.createObjectURL(blob);
+                worker = new Worker(blobUrl);
+                worker.onmessage = handleTick;
+                worker.onerror = () => {
+                    if (worker) { worker.terminate(); worker = null; }
+                    fallbackTimer = setInterval(handleTick, 1000);
+                };
+            } catch (_) {
+                fallbackTimer = setInterval(handleTick, 1000);
+            }
+        });
+    }
 
     function isLoaderVisible() {
         const overlay = document.querySelector('ngx-ui-loader .ngx-overlay');
@@ -132,24 +173,30 @@
         return null;
     }
 
-    async function navigateToGeneratedBillList() {
-        const sidebarBtn = await waitForElement('button.sidebar-icon-btn[aria-label="JIT-Billing"]', 8000);
-        if (!sidebarBtn) throw new Error('Sidebar "JIT-Billing" button not found');
+    async function navigateViaSidebar(sidebarAriaLabel, submenuHref, fallbackText) {
+        const sidebarBtn = await waitForElement(`button.sidebar-icon-btn[aria-label="${sidebarAriaLabel}"]`, 8000);
+        if (!sidebarBtn) throw new Error(`Sidebar "${sidebarAriaLabel}" button not found`);
         sidebarBtn.click();
 
-        const billListLink = await waitForElement(() => {
-            return document.querySelector('a.submenu-link[href="/ebilling/generated-jit-bill"]') ||
+        const link = await waitForElement(() => {
+            return document.querySelector(`a.submenu-link[href="${submenuHref}"]`) ||
                 Array.from(document.querySelectorAll('.floating-submenu a.submenu-link')).find(
-                    a => a.textContent.trim().toLowerCase().includes('bill list')
+                    a => a.textContent.trim().toLowerCase().includes(fallbackText.toLowerCase())
                 );
         }, 6000);
-        if (!billListLink) throw new Error('Submenu "Bill List" link not found');
-        billListLink.click();
+        if (!link) throw new Error(`Submenu "${fallbackText}" link not found`);
+        link.click();
 
+        await waitForLoaderDone(STEP_TIMEOUT_MS);
+        await sleep(500);
+    }
+
+    async function navigateToGeneratedBillList() {
+        await navigateViaSidebar('JIT-Billing', '/ebilling/generated-jit-bill', 'Bill List');
         const table = await waitForElement('ebilling-generated-bills table.p-datatable-table', STEP_TIMEOUT_MS);
         if (!table) throw new Error('Generated Bill List table did not load');
         await waitForLoaderDone(STEP_TIMEOUT_MS);
-        await sleep(600);
+        await sleep(500);
     }
 
     function getPaginator() {
@@ -259,7 +306,7 @@
     }
 
     // =========================================================
-    // 3. FLOATING DRAGGABLE UI (TABBED: BILL PRINT | BILL SUBMIT)
+    // 3. FLOATING DRAGGABLE UI (STARTS MINIMIZED, 3 TABS)
     // =========================================================
     function createUI() {
         if (document.getElementById('wbjit-suite-box')) return;
@@ -276,7 +323,7 @@
         box.innerHTML = `
             <style>
                 #wbjit-suite-box {
-                    position: fixed; top: 80px; right: 20px; width: 355px;
+                    position: fixed; top: 80px; right: 20px; width: 360px;
                     background: #1e293b; color: #f8fafc; border-radius: 10px;
                     box-shadow: 0 10px 25px rgba(0,0,0,0.4); z-index: 999999;
                     font-family: system-ui, -apple-system, sans-serif; font-size: 13px;
@@ -288,17 +335,17 @@
                     font-weight: 600; border-bottom: 1px solid #334155; user-select: none;
                 }
                 #wbjit-tabs {
-                    display: flex; background: #0f172a; border-bottom: 1px solid #334155;
+                    display: none; background: #0f172a; border-bottom: 1px solid #334155;
                 }
                 .wbjit-tab {
-                    flex: 1; padding: 8px 6px; border: none; background: transparent;
-                    color: #94a3b8; font-weight: 600; font-size: 12px; cursor: pointer;
+                    flex: 1; padding: 8px 4px; border: none; background: transparent;
+                    color: #94a3b8; font-weight: 600; font-size: 11px; cursor: pointer;
                     border-bottom: 2px solid transparent; transition: all 0.15s;
                 }
                 .wbjit-tab.active {
                     color: #fff; background: #1e293b; border-bottom-color: #ea580c;
                 }
-                #wbjit-body { padding: 10px 12px; }
+                #wbjit-body { display: none; padding: 10px 12px; }
                 .wbjit-section-label {
                     font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px;
                     color: #94a3b8; margin-bottom: 5px; font-weight: 600;
@@ -344,11 +391,12 @@
                 #wbjit-retry-print { background: #d97706; display: none; }
                 #wbjit-start-submit { background: #16a34a; }
                 #wbjit-retry-submit { background: #d97706; display: none; }
+                #wbjit-start-refresh { background: #0891b2; }
                 #wbjit-stop { background: #dc2626; display: none; }
                 #wbjit-output-row { display: none; margin-top: 6px; }
                 #wbjit-open-pdf { background: #16a34a; }
                 #wbjit-download-pdf { background: #0284c7; }
-                #wbjit-toggle { background: none; border: none; color: #94a3b8; cursor: pointer; font-size: 15px; }
+                #wbjit-toggle { background: none; border: none; color: #94a3b8; cursor: pointer; font-size: 16px; line-height: 1; padding: 0 4px; }
                 #wbjit-status {
                     margin-top: 8px; font-size: 11.5px; color: #cbd5e1;
                     background: #0f172a; padding: 6px 8px; border-radius: 6px;
@@ -359,23 +407,30 @@
                     font-size: 12px; color: #94a3b8;
                 }
                 .wbjit-controls-top label { cursor: pointer; display: flex; align-items: center; gap: 5px; }
+                .wbjit-info-box {
+                    background: #0f172a; border: 1px solid #334155; border-radius: 6px;
+                    padding: 8px; font-size: 11.5px; color: #94a3b8; line-height: 1.45;
+                }
             </style>
             <div id="wbjit-header">
-                <span>WBJIT Bill Suite (v2.1)</span>
-                <button id="wbjit-toggle" title="Minimize/Expand">−</button>
+                <span>WBJIT Bill Suite (v2.2)</span>
+                <button id="wbjit-toggle" title="Expand/Minimize">+</button>
             </div>
             <div id="wbjit-tabs">
                 <button id="tab-print" class="wbjit-tab active">BILL PRINT</button>
                 <button id="tab-submit" class="wbjit-tab">BILL SUBMIT</button>
+                <button id="tab-refresh" class="wbjit-tab">AUTO REFRESH</button>
             </div>
             <div id="wbjit-body">
-                <!-- Shared Bill Selector -->
-                <div class="wbjit-controls-top">
-                    <label><input type="checkbox" id="wbjit-select-all" checked> Select All (<span id="wbjit-count">0</span>)</label>
-                    <button id="wbjit-scan" class="wbjit-btn" style="flex:0; padding:3px 8px;">Scan All Pages</button>
+                <!-- Shared Bill Selector (hidden on AUTO REFRESH tab) -->
+                <div id="wbjit-shared-selector">
+                    <div class="wbjit-controls-top">
+                        <label><input type="checkbox" id="wbjit-select-all" checked> Select All (<span id="wbjit-count">0</span>)</label>
+                        <button id="wbjit-scan" class="wbjit-btn" style="flex:0; padding:3px 8px;">Scan All Pages</button>
+                    </div>
+                    <input type="text" id="wbjit-search" placeholder="Search bill no, date, or page (e.g. P2)..." autocomplete="off">
+                    <div id="wbjit-bill-list">Click "Scan All Pages" when ready.</div>
                 </div>
-                <input type="text" id="wbjit-search" placeholder="Search bill no, date, or page (e.g. P2)..." autocomplete="off">
-                <div id="wbjit-bill-list">Click "Scan All Pages" when ready.</div>
 
                 <!-- BILL PRINT Controls -->
                 <div id="wbjit-panel-print">
@@ -399,11 +454,21 @@
                     </div>
                 </div>
 
+                <!-- AUTO REFRESH Controls -->
+                <div id="wbjit-panel-refresh" style="display:none;">
+                    <div class="wbjit-info-box">
+                        Starts with <b>BT Report → Received FTO</b>, then alternates <b>Bill List ↔ Received FTO</b> every <b>30s</b> silently — even in background tabs or minimized windows.
+                    </div>
+                    <div class="wbjit-btn-row">
+                        <button id="wbjit-start-refresh" class="wbjit-btn">Start Auto Refresh</button>
+                    </div>
+                </div>
+
                 <!-- Shared Stop & Status -->
                 <div class="wbjit-btn-row">
                     <button id="wbjit-stop" class="wbjit-btn">Stop</button>
                 </div>
-                <div id="wbjit-status">Ready. Click "Scan All Pages" to load bills.</div>
+                <div id="wbjit-status">Ready.</div>
             </div>
         `;
         document.body.appendChild(box);
@@ -425,12 +490,12 @@
         });
         document.addEventListener('mouseup', () => { dragging = false; });
 
-        // Minimize/Expand
+        // Minimize/Expand (starts minimized)
         const body = box.querySelector('#wbjit-body');
         const tabsBar = box.querySelector('#wbjit-tabs');
         const toggleBtn = box.querySelector('#wbjit-toggle');
         toggleBtn.addEventListener('click', () => {
-            const hidden = body.style.display === 'none';
+            const hidden = body.style.display === 'none' || getComputedStyle(body).display === 'none';
             body.style.display = hidden ? 'block' : 'none';
             tabsBar.style.display = hidden ? 'flex' : 'none';
             toggleBtn.textContent = hidden ? '−' : '+';
@@ -442,11 +507,16 @@
             activeTab = tab;
             box.querySelector('#tab-print').classList.toggle('active', tab === 'print');
             box.querySelector('#tab-submit').classList.toggle('active', tab === 'submit');
+            box.querySelector('#tab-refresh').classList.toggle('active', tab === 'refresh');
+
+            box.querySelector('#wbjit-shared-selector').style.display = tab === 'refresh' ? 'none' : 'block';
             box.querySelector('#wbjit-panel-print').style.display = tab === 'print' ? 'block' : 'none';
             box.querySelector('#wbjit-panel-submit').style.display = tab === 'submit' ? 'block' : 'none';
+            box.querySelector('#wbjit-panel-refresh').style.display = tab === 'refresh' ? 'block' : 'none';
         }
         box.querySelector('#tab-print').addEventListener('click', () => switchTab('print'));
         box.querySelector('#tab-submit').addEventListener('click', () => switchTab('submit'));
+        box.querySelector('#tab-refresh').addEventListener('click', () => switchTab('refresh'));
 
         // Live search filter
         const searchInput = box.querySelector('#wbjit-search');
@@ -491,9 +561,10 @@
         box.querySelector('#wbjit-retry-print').addEventListener('click', () => runPrintBatch(true));
         box.querySelector('#wbjit-start-submit').addEventListener('click', () => runSubmitBatch(false));
         box.querySelector('#wbjit-retry-submit').addEventListener('click', () => runSubmitBatch(true));
+        box.querySelector('#wbjit-start-refresh').addEventListener('click', runAutoRefresh);
         box.querySelector('#wbjit-stop').addEventListener('click', () => {
             shouldStop = true;
-            setStatus('Stopping after current step...');
+            setStatus('Stopping...');
         });
 
         box.querySelector('#wbjit-open-pdf').addEventListener('click', () => {
@@ -533,6 +604,7 @@
         isRunning = running;
         document.getElementById('wbjit-start-print').style.display = running ? 'none' : 'block';
         document.getElementById('wbjit-start-submit').style.display = running ? 'none' : 'block';
+        document.getElementById('wbjit-start-refresh').style.display = running ? 'none' : 'block';
         document.getElementById('wbjit-stop').style.display = running ? 'block' : 'none';
         updateRetryButtons();
     }
@@ -875,7 +947,6 @@
                 const prefix = `[${i + 1}/${targetBillNos.length}] ${billNo}`;
 
                 try {
-                    // Ensure we are on the Generated Bills list before searching
                     if (!document.querySelector('ebilling-generated-bills')) {
                         setStatus(`${prefix}\nOpening Bill List via sidebar...`);
                         await navigateToGeneratedBillList();
@@ -887,12 +958,10 @@
                         throw new Error('Bill not found in table');
                     }
 
-                    // 1. Click ellipsis (...) button
                     setStatus(`${prefix}\nOpening action menu...`);
                     billRow.ellipsisBtn.scrollIntoView({ block: 'center' });
                     billRow.ellipsisBtn.click();
 
-                    // 2. Click "View Bill" button
                     const viewBtn = await waitForElement(() => {
                         const btns = Array.from(document.querySelectorAll('button.jit-btn.view'));
                         return btns.find(b => b.offsetParent !== null && b.textContent.toLowerCase().includes('view bill'));
@@ -900,20 +969,17 @@
                     if (!viewBtn) throw new Error('"View Bill" button not found');
                     viewBtn.click();
 
-                    // 3. Wait for Bill Verification Page (app-process-advice)
                     setStatus(`${prefix}\nLoading bill details page...`);
                     const advicePage = await waitForElement('app-process-advice .workflow-sidebar .workflow-step', STEP_TIMEOUT_MS);
                     if (!advicePage) throw new Error('Bill details page did not load');
                     await waitForLoaderDone(STEP_TIMEOUT_MS);
 
-                    // 4. Click Steps 2 -> 3 -> 4 -> 5 -> 6 sequentially
                     for (const stepNum of [2, 3, 4, 5, 6]) {
                         if (shouldStop) throw new Error('Stopped by user');
                         setStatus(`${prefix}\nVerifying Step ${stepNum} of 6...`);
                         await clickVerificationStep(stepNum);
                     }
 
-                    // 5. Wait for Sub Voucher Details & Forward To Treasury button
                     setStatus(`${prefix}\nWaiting for Forward To Treasury...`);
                     const forwardBtn = await waitForElement(() => {
                         return document.querySelector('app-process-advice button[label="Forward To Treasury"]') ||
@@ -925,7 +991,6 @@
                     forwardBtn.scrollIntoView({ block: 'center' });
                     forwardBtn.click();
 
-                    // 6. Click SweetAlert2 Confirmation ("Yes, Forward to Treasury")
                     setStatus(`${prefix}\nConfirming Forward to Treasury...`);
                     const confirmBtn = await waitForElement(() => {
                         const btn = document.querySelector('button.swal2-confirm');
@@ -934,7 +999,6 @@
                     if (!confirmBtn) throw new Error('Confirmation popup did not appear');
                     confirmBtn.click();
 
-                    // 7. Wait for Success Modal & click OK
                     setStatus(`${prefix}\nWaiting for success confirmation...`);
                     await waitForLoaderDone(STEP_TIMEOUT_MS);
                     const okBtn = await waitForElement(() => {
@@ -948,23 +1012,19 @@
 
                     submittedCount++;
 
-                    // Uncheck the submitted bill in the checklist
                     const cb = document.querySelector(`.wbjit-bill-cb[data-billno="${billNo}"]`);
                     if (cb) cb.checked = false;
 
-                    // 8. Navigate back to Generated Bills list via sidebar (JIT-Billing -> Bill List)
                     setStatus(`${prefix}\nSubmitted! Returning to Bill List via sidebar...`);
                     await sleep(600);
                     await waitForLoaderDone(STEP_TIMEOUT_MS);
                     await navigateToGeneratedBillList();
                 } catch (err) {
                     newFailures.push({ billNo, reason: err.message });
-
-                    // Recover back to Generated Bills list via sidebar before next bill
                     try {
                         setStatus(`${prefix}\nFailed (${err.message}). Returning to Bill List...`);
                         await navigateToGeneratedBillList();
-                    } catch (_) {}
+                    } catch (_) { }
                 }
             }
 
@@ -982,15 +1042,77 @@
     }
 
     // =========================================================
-    // 7. KEEP UI ALIVE ON BOTH BILL LIST & VIEW BILL PAGES
+    // 7. MODULE 3: AUTO REFRESH (BACKGROUND-SAFE LOOP)
+    // =========================================================
+    async function runAutoRefresh() {
+        if (isRunning) return;
+        shouldStop = false;
+        isCapturing = false;
+        setRunningUI(true);
+
+        let cycle = 0;
+
+        try {
+            // Initial step 1: Report -> BT Report
+            setStatus('Auto Refresh: Opening BT Report...');
+            await navigateViaSidebar('Report', '/ebilling/bt-report', 'BT Report');
+            if (shouldStop) return;
+
+            // Initial step 2: JIT-Billing -> Received FTO
+            setStatus('Auto Refresh: Opening Received FTO...');
+            await navigateViaSidebar('JIT-Billing', '/ebilling/receive-advice', 'Received FTO');
+            if (shouldStop) return;
+
+            // Continuous loop: Bill List <-> Received FTO every 30s
+            while (!shouldStop) {
+                cycle++;
+
+                await backgroundWaitSeconds(REFRESH_INTERVAL_SEC, (sec) => {
+                    setStatus(`Auto Refresh (Cycle #${cycle})\nNext: Bill List in ${sec}s...`);
+                });
+                if (shouldStop) break;
+
+                try {
+                    setStatus(`Auto Refresh (Cycle #${cycle})\nOpening Bill List...`);
+                    await navigateViaSidebar('JIT-Billing', '/ebilling/generated-jit-bill', 'Bill List');
+                } catch (err) {
+                    setStatus(`Auto Refresh warning: ${err.message}. Retrying next tick...`);
+                }
+                if (shouldStop) break;
+
+                await backgroundWaitSeconds(REFRESH_INTERVAL_SEC, (sec) => {
+                    setStatus(`Auto Refresh (Cycle #${cycle})\nNext: Received FTO in ${sec}s...`);
+                });
+                if (shouldStop) break;
+
+                try {
+                    setStatus(`Auto Refresh (Cycle #${cycle})\nOpening Received FTO...`);
+                    await navigateViaSidebar('JIT-Billing', '/ebilling/receive-advice', 'Received FTO');
+                } catch (err) {
+                    setStatus(`Auto Refresh warning: ${err.message}. Retrying next tick...`);
+                }
+            }
+
+            setStatus(`Auto Refresh stopped after ${cycle} cycle(s).`);
+        } catch (err) {
+            setStatus(`Auto Refresh stopped with error: ${err.message}`);
+        } finally {
+            setRunningUI(false);
+        }
+    }
+
+    // =========================================================
+    // 8. KEEP UI ALIVE ACROSS ALL LOGGED-IN JIT BILLING PAGES
     // =========================================================
     function syncUI() {
-        const onValidPage = document.querySelector('ebilling-generated-bills') || document.querySelector('app-process-advice');
+        const onAppPage = document.querySelector('app-sidebar-menu') ||
+            document.querySelector('ebilling-generated-bills') ||
+            document.querySelector('app-process-advice');
         const box = document.getElementById('wbjit-suite-box');
 
-        if (onValidPage && !box) {
+        if (onAppPage && !box) {
             createUI();
-        } else if (!onValidPage && box && !isRunning) {
+        } else if (!onAppPage && box && !isRunning) {
             box.remove();
         }
     }

@@ -1,6 +1,6 @@
-# WBJIT Bill Print & Submit Suite (`WBJIT_AUTOMATOR.js`)
+# WBJIT Bill Print, Submit & Auto-Refresh Suite (`WBJIT_AUTOMATOR.js`)
 
-A Tampermonkey userscript (**v2.1**) for automating repetitive billing workflows on the **West Bengal IFMS (WBIFMS) JIT-Billing / e-Billing** portal. It provides a floating, draggable, tabbed control panel with two modules: **BILL PRINT** (batch PDF fetching and merging) and **BILL SUBMIT** (automated multi-step verification and forwarding to Treasury).
+A Tampermonkey userscript (**v2.2**) for automating repetitive billing workflows and keeping sessions active on the **West Bengal IFMS (WBIFMS) JIT-Billing / e-Billing** portal. It provides a floating, draggable, tabbed control panel (which **starts minimized**) with three modules: **BILL PRINT**, **BILL SUBMIT**, and **AUTO REFRESH**.
 
 ---
 
@@ -11,7 +11,7 @@ A Tampermonkey userscript (**v2.1**) for automating repetitive billing workflows
 - **Live Search & Filtering**: Filter scanned bills in real time by bill number, date, reference number, or page tag (e.g., `P2`).
 - **Smart Select All**: Toggling **Select All** applies to currently visible (filtered) bills and reflects indeterminate state when partially selected.
 - **Stop Anytime**: A shared **Stop** button halts the active batch cleanly after the current step finishes.
-- **SPA-Aware Floating UI**: Stays mounted across Angular route transitions between the Generated Bills list (`ebilling-generated-bills`) and the Bill Verification page (`app-process-advice`).
+- **SPA-Aware Floating UI (Starts Minimized)**: Mounts across all logged-in JIT-Billing pages (`app-sidebar-menu`, `ebilling-generated-bills`, and `app-process-advice`) and starts collapsed (`+` to expand) so it stays out of the way until needed.
 
 ### Module 1: `BILL PRINT` (Merge & Open PDF)
 - **Configurable Document Types**: Choose which PDFs to include per bill:
@@ -36,6 +36,14 @@ A Tampermonkey userscript (**v2.1**) for automating repetitive billing workflows
   6. Unchecks the submitted bill in the checklist and returns to the **Bill List** via the sidebar (`JIT-Billing` → `Bill List`).
 - **Error Recovery & Retry**: If a bill fails mid-flow, the script logs the reason, attempts to navigate back to the Bill List before continuing to the next bill, and enables **Retry Failed (N)** for failed bills.
 
+### Module 3: `AUTO REFRESH` (Background-Safe Session & List Loop)
+- **Web Worker Background Timer**: Uses an inline `Worker` (`backgroundWaitSeconds`, with `setInterval` fallback) so countdowns are not throttled by Chrome/Edge in background tabs or minimized windows.
+- **Automated Navigation Sequence**:
+  1. Opens **Report → BT Report** (`/ebilling/bt-report`).
+  2. Opens **JIT-Billing → Received FTO** (`/ebilling/receive-advice`).
+  3. Continuously alternates **Bill List** (`/ebilling/generated-jit-bill`) `↔` **Received FTO** (`/ebilling/receive-advice`) every **30s** (`REFRESH_INTERVAL_SEC`), logging any transient navigation warnings and retrying on the next cycle.
+- **Clean UI**: Automatically hides the bill scanner/checklist when the **AUTO REFRESH** tab is selected.
+
 ---
 
 ## Installation
@@ -58,9 +66,9 @@ A Tampermonkey userscript (**v2.1**) for automating repetitive billing workflows
 
 ## Usage
 
-1. Log in to the WBIFMS portal and navigate to **JIT-Billing → Bill List** (`/ebilling/generated-jit-bill`).
-2. The **WBJIT Bill Suite (v2.1)** floating panel will appear in the top-right corner (you can drag it by its header or minimize it with `−`).
-3. Click **Scan All Pages** to load all bills across every page into the checklist.
+1. Log in to the WBIFMS portal and open any logged-in JIT-Billing page (e.g., **JIT-Billing → Bill List** at `/ebilling/generated-jit-bill`).
+2. The **WBJIT Bill Suite (v2.2)** header bar will appear minimized in the top-right corner; click `+` to expand it (you can drag it by its header or minimize it with `−`).
+3. For **BILL PRINT** or **BILL SUBMIT**, click **Scan All Pages** on the Bill List page to load all bills across every page into the checklist.
 4. Optionally filter bills using the search box and check/uncheck the bills you want to process.
 
 ### Printing / Merging PDFs
@@ -76,6 +84,12 @@ A Tampermonkey userscript (**v2.1**) for automating repetitive billing workflows
 3. Confirm the prompt to begin automated verification and forwarding.
 4. Review the status log when finished; use **Retry Failed** if any bills encountered errors or timeouts.
 
+### Auto-Refreshing / Keeping Session Active
+1. Switch to the **AUTO REFRESH** tab.
+2. Click **Start Auto Refresh**.
+3. The script will open **BT Report → Received FTO**, then alternate between **Bill List** and **Received FTO** every 30 seconds — even if the tab is in the background or the browser window is minimized.
+4. Click **Stop** whenever you want to halt the loop.
+
 ---
 
 ## Configuration
@@ -89,6 +103,7 @@ Timing and document options are defined at the top of [`WBJIT_AUTOMATOR.js`](./W
 | `PAGE_TIMEOUT_MS` | `12000` | Timeout (ms) waiting for table pagination |
 | `STEP_TIMEOUT_MS` | `15000` | Timeout (ms) waiting for UI elements, steps, and loaders |
 | `STEP_DELAY_MS` | `600` | Delay (ms) between consecutive PDF fetches |
+| `REFRESH_INTERVAL_SEC` | `30` | Interval (seconds) between **AUTO REFRESH** page switches |
 
 ---
 
