@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WBJIT Bill Print, Submit & Auto-Refresh Suite
 // @namespace    http://tampermonkey.net/
-// @version      2.3
-// @description  Three-module WBJIT tool: BILL PRINT, BILL SUBMIT, and background-safe AUTO REFRESH (starts minimized with live status dot)
+// @version      2.4
+// @description  Three-module WBJIT tool: BILL PRINT, BILL SUBMIT, and background-safe AUTO REFRESH with configurable interval
 // @match        *://*.wbifms.gov.in/*
 // @match        *://wbifms.gov.in/*
 // @match        *://*.wb.gov.in/*
@@ -15,7 +15,7 @@
 (function () {
     'use strict';
 
-    console.log('[WBJIT Suite] Script v2.3 loaded on:', window.location.href);
+    console.log('[WBJIT Suite] Script v2.4 loaded on:', window.location.href);
 
     const TARGET_OPTIONS = [
         'TR 26A PDF',
@@ -28,7 +28,9 @@
     const PAGE_TIMEOUT_MS = 12000;
     const STEP_TIMEOUT_MS = 15000;
     const STEP_DELAY_MS = 600;
-    const REFRESH_INTERVAL_SEC = 30;
+    const DEFAULT_REFRESH_SEC = 30;
+    const MIN_REFRESH_SEC = 5;
+    const REFRESH_STORAGE_KEY = 'wbjit-suite.refresh-interval';
 
     let activeTab = 'print'; // 'print' | 'submit' | 'refresh'
     let isRunning = false;
@@ -99,6 +101,27 @@
     // =========================================================
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const pdfKey = (billNo, optName) => `${billNo}::${optName}`;
+
+    function getSavedRefreshInterval() {
+        try {
+            const val = parseInt(localStorage.getItem(REFRESH_STORAGE_KEY), 10);
+            if (!isNaN(val) && val >= MIN_REFRESH_SEC) return val;
+        } catch (_) { }
+        return DEFAULT_REFRESH_SEC;
+    }
+
+    function getCurrentRefreshInterval() {
+        const input = document.getElementById('wbjit-refresh-interval');
+        const parsed = parseInt(input?.value, 10);
+        const safeVal = !isNaN(parsed) && parsed >= MIN_REFRESH_SEC ? parsed : DEFAULT_REFRESH_SEC;
+        if (input && String(safeVal) !== input.value) {
+            input.value = String(safeVal);
+        }
+        try {
+            localStorage.setItem(REFRESH_STORAGE_KEY, String(safeVal));
+        } catch (_) { }
+        return safeVal;
+    }
 
     // Web Worker timer avoids Chrome/Edge throttling in background tabs or minimized windows
     function backgroundWaitSeconds(totalSec, onTick) {
@@ -311,6 +334,7 @@
     function createUI() {
         if (document.getElementById('wbjit-suite-box')) return;
 
+        const savedInterval = getSavedRefreshInterval();
         const docCheckboxesHtml = TARGET_OPTIONS.map((opt) => `
             <label class="wbjit-doc-item">
                 <input type="checkbox" class="wbjit-doc-cb" value="${opt}" checked>
@@ -429,11 +453,22 @@
                     background: #0f172a; border: 1px solid #334155; border-radius: 6px;
                     padding: 8px; font-size: 11.5px; color: #94a3b8; line-height: 1.45;
                 }
+                .wbjit-refresh-setting {
+                    display: flex; align-items: center; justify-content: space-between;
+                    margin-top: 8px; background: #0f172a; border: 1px solid #334155;
+                    border-radius: 6px; padding: 6px 8px; font-size: 12px; color: #e2e8f0;
+                }
+                #wbjit-refresh-interval {
+                    width: 72px; padding: 4px 6px; border-radius: 5px;
+                    border: 1px solid #475569; background: #1e293b; color: #f8fafc;
+                    font-size: 12px; text-align: center; outline: none;
+                }
+                #wbjit-refresh-interval:focus { border-color: #0891b2; }
             </style>
             <div id="wbjit-header">
                 <div class="wbjit-header-title">
                     <span id="wbjit-live-dot" title="Idle"></span>
-                    <span>WBJIT Bill Suite (v2.3)</span>
+                    <span>WBJIT Bill Suite (v2.4)</span>
                 </div>
                 <button id="wbjit-toggle" title="Expand/Minimize">+</button>
             </div>
@@ -478,7 +513,11 @@
                 <!-- AUTO REFRESH Controls -->
                 <div id="wbjit-panel-refresh" style="display:none;">
                     <div class="wbjit-info-box">
-                        Starts with <b>BT Report → Received FTO</b>, then alternates <b>Bill List ↔ Received FTO</b> every <b>30s</b> silently — even in background tabs or minimized windows.
+                        Starts with <b>BT Report → Received FTO</b>, then alternates <b>Bill List ↔ Received FTO</b> silently — even in background tabs or minimized windows.
+                    </div>
+                    <div class="wbjit-refresh-setting">
+                        <label for="wbjit-refresh-interval">Interval (seconds, min ${MIN_REFRESH_SEC}):</label>
+                        <input type="number" id="wbjit-refresh-interval" min="${MIN_REFRESH_SEC}" max="600" value="${savedInterval}">
                     </div>
                     <div class="wbjit-btn-row">
                         <button id="wbjit-start-refresh" class="wbjit-btn">Start Auto Refresh</button>
@@ -493,6 +532,9 @@
             </div>
         `;
         document.body.appendChild(box);
+
+        // Save refresh interval on change
+        box.querySelector('#wbjit-refresh-interval').addEventListener('change', getCurrentRefreshInterval);
 
         // Draggable
         const header = box.querySelector('#wbjit-header');
@@ -1094,11 +1136,12 @@
             await navigateViaSidebar('JIT-Billing', '/ebilling/receive-advice', 'Received FTO');
             if (shouldStop) return;
 
-            // Continuous loop: Bill List <-> Received FTO every 30s
+            // Continuous loop: Bill List <-> Received FTO every N seconds
             while (!shouldStop) {
                 cycle++;
 
-                await backgroundWaitSeconds(REFRESH_INTERVAL_SEC, (sec) => {
+                const waitSec1 = getCurrentRefreshInterval();
+                await backgroundWaitSeconds(waitSec1, (sec) => {
                     setStatus(`Auto Refresh (Cycle #${cycle})\nNext: Bill List in ${sec}s...`);
                 });
                 if (shouldStop) break;
@@ -1111,7 +1154,8 @@
                 }
                 if (shouldStop) break;
 
-                await backgroundWaitSeconds(REFRESH_INTERVAL_SEC, (sec) => {
+                const waitSec2 = getCurrentRefreshInterval();
+                await backgroundWaitSeconds(waitSec2, (sec) => {
                     setStatus(`Auto Refresh (Cycle #${cycle})\nNext: Received FTO in ${sec}s...`);
                 });
                 if (shouldStop) break;

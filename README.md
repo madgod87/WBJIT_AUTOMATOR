@@ -1,6 +1,6 @@
 # WBJIT Bill Print, Submit & Auto-Refresh Suite (`WBJIT_AUTOMATOR.js`)
 
-A Tampermonkey userscript (**v2.3**) for automating repetitive billing workflows and keeping sessions active on the **West Bengal IFMS (WBIFMS) JIT-Billing / e-Billing** portal. It provides a floating, draggable, tabbed control panel (which **starts minimized** with a **live status dot**) with three modules: **BILL PRINT**, **BILL SUBMIT**, and **AUTO REFRESH**.
+A Tampermonkey userscript (**v2.4**) for automating repetitive billing workflows and keeping sessions active on the **West Bengal IFMS (WBIFMS) JIT-Billing / e-Billing** portal. It provides a floating, draggable, tabbed control panel (which **starts minimized** with a **live status dot**) with three modules: **BILL PRINT**, **BILL SUBMIT**, and **AUTO REFRESH**.
 
 ---
 
@@ -38,10 +38,11 @@ A Tampermonkey userscript (**v2.3**) for automating repetitive billing workflows
 
 ### Module 3: `AUTO REFRESH` (Background-Safe Session & List Loop)
 - **Web Worker Background Timer**: Uses an inline `Worker` (`backgroundWaitSeconds`, with `setInterval` fallback) so countdowns are not throttled by Chrome/Edge in background tabs or minimized windows.
+- **Configurable & Persistent Interval**: Set the refresh interval directly in the UI (default `30s`, minimum `5s`, UI max `600s`), automatically saved to `localStorage` (`wbjit-suite.refresh-interval`).
 - **Automated Navigation Sequence**:
   1. Opens **Report → BT Report** (`/ebilling/bt-report`).
   2. Opens **JIT-Billing → Received FTO** (`/ebilling/receive-advice`).
-  3. Continuously alternates **Bill List** (`/ebilling/generated-jit-bill`) `↔` **Received FTO** (`/ebilling/receive-advice`) every **30s** (`REFRESH_INTERVAL_SEC`), logging any transient navigation warnings and retrying on the next cycle.
+  3. Continuously alternates **Bill List** (`/ebilling/generated-jit-bill`) `↔` **Received FTO** (`/ebilling/receive-advice`) at the configured interval, logging any transient navigation warnings and retrying on the next cycle.
 - **Clean UI**: Automatically hides the bill scanner/checklist when the **AUTO REFRESH** tab is selected.
 
 ---
@@ -67,7 +68,7 @@ A Tampermonkey userscript (**v2.3**) for automating repetitive billing workflows
 ## Usage
 
 1. Log in to the WBIFMS portal and open any logged-in JIT-Billing page (e.g., **JIT-Billing → Bill List** at `/ebilling/generated-jit-bill`).
-2. The **WBJIT Bill Suite (v2.3)** header bar will appear minimized in the top-right corner (with a live status dot indicating idle/active state); click `+` to expand it (you can drag it by its header or minimize it with `−`).
+2. The **WBJIT Bill Suite (v2.4)** header bar will appear minimized in the top-right corner (with a live status dot indicating idle/active state); click `+` to expand it (you can drag it by its header or minimize it with `−`).
 3. For **BILL PRINT** or **BILL SUBMIT**, click **Scan All Pages** on the Bill List page to load all bills across every page into the checklist.
 4. Optionally filter bills using the search box and check/uncheck the bills you want to process.
 
@@ -86,9 +87,10 @@ A Tampermonkey userscript (**v2.3**) for automating repetitive billing workflows
 
 ### Auto-Refreshing / Keeping Session Active
 1. Switch to the **AUTO REFRESH** tab.
-2. Click **Start Auto Refresh**.
-3. The script will open **BT Report → Received FTO**, then alternate between **Bill List** and **Received FTO** every 30 seconds — even if the tab is in the background or the browser window is minimized.
-4. Click **Stop** whenever you want to halt the loop.
+2. Adjust the **Interval (seconds, min 5)** if desired (defaults to `30s` and persists across reloads).
+3. Click **Start Auto Refresh**.
+4. The script will open **BT Report → Received FTO**, then alternate between **Bill List** and **Received FTO** at your configured interval — even if the tab is in the background or the browser window is minimized.
+5. Click **Stop** whenever you want to halt the loop.
 
 ---
 
@@ -103,7 +105,9 @@ Timing and document options are defined at the top of [`WBJIT_AUTOMATOR.js`](./W
 | `PAGE_TIMEOUT_MS` | `12000` | Timeout (ms) waiting for table pagination |
 | `STEP_TIMEOUT_MS` | `15000` | Timeout (ms) waiting for UI elements, steps, and loaders |
 | `STEP_DELAY_MS` | `600` | Delay (ms) between consecutive PDF fetches |
-| `REFRESH_INTERVAL_SEC` | `30` | Interval (seconds) between **AUTO REFRESH** page switches |
+| `DEFAULT_REFRESH_SEC` | `30` | Default interval (seconds) between **AUTO REFRESH** page switches |
+| `MIN_REFRESH_SEC` | `5` | Minimum allowed **AUTO REFRESH** interval (seconds) |
+| `REFRESH_STORAGE_KEY` | `'wbjit-suite.refresh-interval'` | `localStorage` key used to persist the refresh interval |
 
 ---
 
