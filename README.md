@@ -1,6 +1,6 @@
 # WBJIT Bill Print, Submit & Auto-Refresh Suite (`WBJIT_AUTOMATOR.js`)
 
-A Tampermonkey userscript (**v2.4**) for automating repetitive billing workflows and keeping sessions active on the **West Bengal IFMS (WBIFMS) JIT-Billing / e-Billing** portal. It provides a floating, draggable, tabbed control panel (which **starts minimized** with a **live status dot**) with three modules: **BILL PRINT**, **BILL SUBMIT**, and **AUTO REFRESH**.
+A Tampermonkey userscript (**v2.5**) for automating repetitive billing workflows and keeping sessions active on the **West Bengal IFMS (WBIFMS) JIT-Billing / e-Billing** portal. It provides a floating, draggable, tabbed control panel (which **starts minimized** with a **live status dot**) with three modules: **BILL PRINT**, **BILL SUBMIT**, and **AUTO REFRESH**.
 
 ---
 
@@ -13,17 +13,18 @@ A Tampermonkey userscript (**v2.4**) for automating repetitive billing workflows
 - **Stop Anytime**: A shared **Stop** button halts the active batch cleanly after the current step finishes.
 - **SPA-Aware Floating UI (Starts Minimized + Live Status Dot)**: Mounts across all logged-in JIT-Billing pages (`app-sidebar-menu`, `ebilling-generated-bills`, and `app-process-advice`) and starts collapsed (`+` to expand) so it stays out of the way until needed. A header status dot stays visible even when minimized—gray when idle, pulsing green with a task tooltip (`Scanning bills...`, `BILL PRINT running`, `BILL SUBMIT running`, `AUTO REFRESH active`) while active.
 
-### Module 1: `BILL PRINT` (Merge & Open PDF)
+### Module 1: `BILL PRINT` (Merged or Separate Bill PDFs)
 - **Configurable Document Types**: Choose which PDFs to include per bill:
   - `TR 26A PDF`
   - `BILL DETAILS`
   - `ECS`
   - `VOUCHER DETAILS`
+- **Two Persistent Output Modes** (saved to `localStorage` under `wbjit-suite.print-mode`):
+  - **Single Merged PDF (with blank separator)**: Merges all captured documents in bill-by-bill order using [`pdf-lib`](https://pdf-lib.js.org/), inserting a blank separator page (sized to match the last page of the preceding bill, defaulting to A4) between consecutive bills for convenient duplex printing. Automatically opens the merged PDF in a new tab and provides **Open Merged PDF** and **Download PDF** (`WBJIT_Merged_Bills_YYYY-MM-DD.pdf`) buttons in case pop-ups are blocked.
+  - **Separate PDF per Bill (`<BillNo>.pdf` in Downloads)**: Merges each bill's selected PDFs into its own `<BillNo>.pdf` file (sanitizing unsupported filename characters) and downloads them sequentially with a `450ms` gap (`DOWNLOAD_GAP_MS`).
 - **Silent New-Tab Interception**: Temporarily intercepts `window.open` and `HTMLAnchorElement.prototype.click` during capture so PDFs are fetched in the background with your active session (`credentials: 'include'`) without spawning dozens of browser tabs.
-- **PDF Validation & Merging**: Validates the `%PDF-` header on each response and merges all captured documents in bill-by-bill order using [`pdf-lib`](https://pdf-lib.js.org/).
-- **Blank Separator Pages**: Automatically inserts a blank separator page (sized to match the last page of the preceding bill, defaulting to A4) between consecutive bills for convenient duplex printing.
-- **Popup-Safe Output**: Automatically opens the merged PDF in a new tab and provides **Open Merged PDF** and **Download PDF** (`WBJIT_Merged_Bills_YYYY-MM-DD.pdf`) buttons in case the browser blocks pop-ups.
-- **Retry Failed**: Tracks any failed PDF fetches with their failure reason and lets you re-run only the failed items and re-merge.
+- **PDF Validation**: Validates the `%PDF-` header on each response before merging.
+- **Retry Failed**: Tracks any failed PDF fetches with their failure reason and lets you re-run only the failed items (re-merging the full batch or downloading only the recovered bills in separate mode).
 
 ### Module 2: `BILL SUBMIT` (Verify Steps 2–6 & Forward)
 - **Confirmation Prompt**: Prompts for confirmation before submitting the selected bills.
@@ -68,16 +69,17 @@ A Tampermonkey userscript (**v2.4**) for automating repetitive billing workflows
 ## Usage
 
 1. Log in to the WBIFMS portal and open any logged-in JIT-Billing page (e.g., **JIT-Billing → Bill List** at `/ebilling/generated-jit-bill`).
-2. The **WBJIT Bill Suite (v2.4)** header bar will appear minimized in the top-right corner (with a live status dot indicating idle/active state); click `+` to expand it (you can drag it by its header or minimize it with `−`).
+2. The **WBJIT Bill Suite (v2.5)** header bar will appear minimized in the top-right corner (with a live status dot indicating idle/active state); click `+` to expand it (you can drag it by its header or minimize it with `−`).
 3. For **BILL PRINT** or **BILL SUBMIT**, click **Scan All Pages** on the Bill List page to load all bills across every page into the checklist.
 4. Optionally filter bills using the search box and check/uncheck the bills you want to process.
 
-### Printing / Merging PDFs
+### Printing / Downloading Bill PDFs
 1. Switch to the **BILL PRINT** tab.
 2. Check the PDF types you want to include (`TR 26A PDF`, `BILL DETAILS`, `ECS`, `VOUCHER DETAILS`).
-3. Click **Merge & Open PDF**.
-4. Once complete, view the merged PDF in the newly opened tab or use **Open Merged PDF** / **Download PDF**.
-5. If any items fail, click **Retry Failed** to fetch the missing PDFs and rebuild the merged file.
+3. Choose an **Output Mode**:
+   - **Single Merged PDF (with blank separator)** → click **Merge & Open PDF**, then view in the opened tab or use **Open Merged PDF** / **Download PDF**.
+   - **Separate PDF per Bill** → click **Download Bill PDFs** to save each bill as `<BillNo>.pdf` in your Downloads folder.
+4. If any items fail, click **Retry Failed** to fetch the missing PDFs and rebuild/download them.
 
 ### Submitting Bills to Treasury
 1. Switch to the **BILL SUBMIT** tab.
@@ -105,9 +107,11 @@ Timing and document options are defined at the top of [`WBJIT_AUTOMATOR.js`](./W
 | `PAGE_TIMEOUT_MS` | `12000` | Timeout (ms) waiting for table pagination |
 | `STEP_TIMEOUT_MS` | `15000` | Timeout (ms) waiting for UI elements, steps, and loaders |
 | `STEP_DELAY_MS` | `600` | Delay (ms) between consecutive PDF fetches |
+| `DOWNLOAD_GAP_MS` | `450` | Delay (ms) between separate `<BillNo>.pdf` downloads |
 | `DEFAULT_REFRESH_SEC` | `30` | Default interval (seconds) between **AUTO REFRESH** page switches |
 | `MIN_REFRESH_SEC` | `5` | Minimum allowed **AUTO REFRESH** interval (seconds) |
 | `REFRESH_STORAGE_KEY` | `'wbjit-suite.refresh-interval'` | `localStorage` key used to persist the refresh interval |
+| `PRINT_MODE_STORAGE_KEY` | `'wbjit-suite.print-mode'` | `localStorage` key used to persist the **BILL PRINT** output mode |
 
 ---
 

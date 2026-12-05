@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WBJIT Bill Print, Submit & Auto-Refresh Suite
 // @namespace    http://tampermonkey.net/
-// @version      2.4
-// @description  Three-module WBJIT tool: BILL PRINT, BILL SUBMIT, and background-safe AUTO REFRESH with configurable interval
+// @version      2.5
+// @description  Three-module WBJIT tool: BILL PRINT (Single Merged PDF or Separate <BillNo>.pdf downloads), BILL SUBMIT, and background-safe AUTO REFRESH
 // @match        *://*.wbifms.gov.in/*
 // @match        *://wbifms.gov.in/*
 // @match        *://*.wb.gov.in/*
@@ -15,7 +15,7 @@
 (function () {
     'use strict';
 
-    console.log('[WBJIT Suite] Script v2.4 loaded on:', window.location.href);
+    console.log('[WBJIT Suite] Script v2.5 loaded on:', window.location.href);
 
     const TARGET_OPTIONS = [
         'TR 26A PDF',
@@ -28,9 +28,11 @@
     const PAGE_TIMEOUT_MS = 12000;
     const STEP_TIMEOUT_MS = 15000;
     const STEP_DELAY_MS = 600;
+    const DOWNLOAD_GAP_MS = 450; // Gap between separate file downloads
     const DEFAULT_REFRESH_SEC = 30;
     const MIN_REFRESH_SEC = 5;
     const REFRESH_STORAGE_KEY = 'wbjit-suite.refresh-interval';
+    const PRINT_MODE_STORAGE_KEY = 'wbjit-suite.print-mode';
 
     let activeTab = 'print'; // 'print' | 'submit' | 'refresh'
     let isRunning = false;
@@ -101,6 +103,23 @@
     // =========================================================
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const pdfKey = (billNo, optName) => `${billNo}::${optName}`;
+
+    function getSavedPrintMode() {
+        try {
+            const val = localStorage.getItem(PRINT_MODE_STORAGE_KEY);
+            if (val === 'separate' || val === 'merged') return val;
+        } catch (_) { }
+        return 'merged';
+    }
+
+    function getCurrentPrintMode() {
+        const checked = document.querySelector('input[name="wbjit-print-mode"]:checked');
+        const mode = checked?.value === 'separate' ? 'separate' : 'merged';
+        try {
+            localStorage.setItem(PRINT_MODE_STORAGE_KEY, mode);
+        } catch (_) { }
+        return mode;
+    }
 
     function getSavedRefreshInterval() {
         try {
@@ -328,6 +347,17 @@
         return [];
     }
 
+    function triggerBrowserDownload(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        originalAnchorClick.call(a);
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+    }
+
     // =========================================================
     // 3. FLOATING DRAGGABLE UI (STARTS MINIMIZED + LIVE STATUS DOT)
     // =========================================================
@@ -335,6 +365,8 @@
         if (document.getElementById('wbjit-suite-box')) return;
 
         const savedInterval = getSavedRefreshInterval();
+        const savedPrintMode = getSavedPrintMode();
+
         const docCheckboxesHtml = TARGET_OPTIONS.map((opt) => `
             <label class="wbjit-doc-item">
                 <input type="checkbox" class="wbjit-doc-cb" value="${opt}" checked>
@@ -395,9 +427,18 @@
                 #wbjit-doc-grid {
                     display: grid; grid-template-columns: 1fr 1fr; gap: 5px 8px;
                     background: #0f172a; border: 1px solid #334155; border-radius: 6px;
-                    padding: 7px 8px; margin-bottom: 10px;
+                    padding: 7px 8px; margin-bottom: 8px;
                 }
                 .wbjit-doc-item {
+                    display: flex; align-items: center; gap: 6px;
+                    font-size: 11.5px; cursor: pointer; color: #e2e8f0;
+                }
+                #wbjit-mode-box {
+                    display: flex; flex-direction: column; gap: 5px;
+                    background: #0f172a; border: 1px solid #334155; border-radius: 6px;
+                    padding: 7px 8px; margin-bottom: 8px;
+                }
+                .wbjit-mode-item {
                     display: flex; align-items: center; gap: 6px;
                     font-size: 11.5px; cursor: pointer; color: #e2e8f0;
                 }
@@ -409,7 +450,7 @@
                 #wbjit-search:focus { border-color: #ea580c; }
                 #wbjit-search::placeholder { color: #64748b; }
                 #wbjit-bill-list {
-                    max-height: 185px; overflow-y: auto; background: #0f172a;
+                    max-height: 170px; overflow-y: auto; background: #0f172a;
                     border: 1px solid #334155; border-radius: 6px; padding: 6px;
                     margin: 6px 0 8px 0;
                 }
@@ -468,7 +509,7 @@
             <div id="wbjit-header">
                 <div class="wbjit-header-title">
                     <span id="wbjit-live-dot" title="Idle"></span>
-                    <span>WBJIT Bill Suite (v2.4)</span>
+                    <span>WBJIT Bill Suite (v2.5)</span>
                 </div>
                 <button id="wbjit-toggle" title="Expand/Minimize">+</button>
             </div>
@@ -492,8 +533,21 @@
                 <div id="wbjit-panel-print">
                     <div class="wbjit-section-label">PDF Types & Order</div>
                     <div id="wbjit-doc-grid">${docCheckboxesHtml}</div>
+
+                    <div class="wbjit-section-label">Output Mode</div>
+                    <div id="wbjit-mode-box">
+                        <label class="wbjit-mode-item">
+                            <input type="radio" name="wbjit-print-mode" value="merged" ${savedPrintMode === 'merged' ? 'checked' : ''}>
+                            <span>Single Merged PDF (with blank separator)</span>
+                        </label>
+                        <label class="wbjit-mode-item">
+                            <input type="radio" name="wbjit-print-mode" value="separate" ${savedPrintMode === 'separate' ? 'checked' : ''}>
+                            <span>Separate PDF per Bill (<code>&lt;BillNo&gt;.pdf</code> in Downloads)</span>
+                        </label>
+                    </div>
+
                     <div class="wbjit-btn-row">
-                        <button id="wbjit-start-print" class="wbjit-btn">Merge & Open PDF</button>
+                        <button id="wbjit-start-print" class="wbjit-btn">${savedPrintMode === 'separate' ? 'Download Bill PDFs' : 'Merge & Open PDF'}</button>
                         <button id="wbjit-retry-print" class="wbjit-btn">Retry Failed (0)</button>
                     </div>
                     <div id="wbjit-output-row" class="wbjit-btn-row">
@@ -532,6 +586,15 @@
             </div>
         `;
         document.body.appendChild(box);
+
+        // Update print button label when output mode changes
+        box.querySelectorAll('input[name="wbjit-print-mode"]').forEach((radio) => {
+            radio.addEventListener('change', () => {
+                const mode = getCurrentPrintMode();
+                box.querySelector('#wbjit-start-print').textContent =
+                    mode === 'separate' ? 'Download Bill PDFs' : 'Merge & Open PDF';
+            });
+        });
 
         // Save refresh interval on change
         box.querySelector('#wbjit-refresh-interval').addEventListener('change', getCurrentRefreshInterval);
@@ -755,12 +818,9 @@
     }
 
     // =========================================================
-    // 5. MODULE 1: BILL PRINT (MERGE & OPEN PDF)
+    // 5. MODULE 1: BILL PRINT (SINGLE MERGED OR SEPARATE FILES)
     // =========================================================
-    async function buildAndOpenMergedPdf() {
-        const mergedPdf = await PDFLib.PDFDocument.create();
-        let mergedCount = 0;
-
+    function getGroupedFetchedBills() {
         const billsInOrder = [];
         const groupedByBill = new Map();
         for (const item of batchOrder) {
@@ -771,6 +831,13 @@
             }
             groupedByBill.get(item.billNo).push(item.optName);
         }
+        return { billsInOrder, groupedByBill };
+    }
+
+    async function buildAndOpenMergedPdf() {
+        const mergedPdf = await PDFLib.PDFDocument.create();
+        let mergedCount = 0;
+        const { billsInOrder, groupedByBill } = getGroupedFetchedBills();
 
         for (let bIdx = 0; bIdx < billsInOrder.length; bIdx++) {
             const billNo = billsInOrder[bIdx];
@@ -811,6 +878,38 @@
         return { mergedCount, popupOpened };
     }
 
+    async function buildAndDownloadSeparatePdfs(onlyBillsSet = null) {
+        const { billsInOrder, groupedByBill } = getGroupedFetchedBills();
+        isCapturing = false;
+        let downloadedBills = 0;
+
+        for (const billNo of billsInOrder) {
+            if (onlyBillsSet && !onlyBillsSet.has(billNo)) continue;
+            const opts = groupedByBill.get(billNo);
+            if (!opts || opts.length === 0) continue;
+
+            setStatus(`Saving ${billNo}.pdf (${downloadedBills + 1}/${onlyBillsSet ? onlyBillsSet.size : billsInOrder.length})...`);
+            const billPdf = await PDFLib.PDFDocument.create();
+
+            for (const optName of opts) {
+                const bytes = fetchedPdfs.get(pdfKey(billNo, optName));
+                if (!bytes) continue;
+                const srcDoc = await PDFLib.PDFDocument.load(bytes);
+                const copiedPages = await billPdf.copyPages(srcDoc, srcDoc.getPageIndices());
+                copiedPages.forEach((page) => billPdf.addPage(page));
+            }
+
+            const pdfBytes = await billPdf.save();
+            const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+            const safeName = `${billNo.replace(/[\\/:*?"<>|]/g, '_')}.pdf`;
+            triggerBrowserDownload(blob, safeName);
+            downloadedBills++;
+            await sleep(DOWNLOAD_GAP_MS);
+        }
+
+        return downloadedBills;
+    }
+
     async function runPrintBatch(isRetryMode) {
         if (isRunning) return;
         if (!document.querySelector('ebilling-generated-bills')) {
@@ -818,6 +917,7 @@
             return;
         }
 
+        const printMode = getCurrentPrintMode();
         const tasksByBill = new Map();
 
         if (isRetryMode) {
@@ -855,6 +955,7 @@
 
         const newFailures = [];
         const processedBills = new Set();
+        const recoveredBills = new Set();
         const totalBillsToVisit = tasksByBill.size;
         let newlyFetched = 0;
 
@@ -899,6 +1000,7 @@
                             const pdfBytes = await fetchPdfBytes(pdfUrl);
 
                             fetchedPdfs.set(pdfKey(bill.billNo, optName), pdfBytes);
+                            recoveredBills.add(bill.billNo);
                             newlyFetched++;
                         } catch (err) {
                             newFailures.push({ billNo: bill.billNo, optName, reason: err.message });
@@ -927,15 +1029,23 @@
             failedPrintItems = newFailures;
 
             if (fetchedPdfs.size > 0) {
-                setStatus(`Merging ${fetchedPdfs.size} PDF(s) with blank separators...`);
-                const { mergedCount, popupOpened } = await buildAndOpenMergedPdf();
+                let finalMsg = '';
 
-                let finalMsg = `Done! Merged ${mergedCount} PDF(s) total`;
-                if (isRetryMode) finalMsg += ` (+${newlyFetched} recovered)`;
-                finalMsg += '.';
-                if (!popupOpened) {
-                    finalMsg += '\nPop-up blocked — click "Open Merged PDF" or "Download PDF" above.';
+                if (printMode === 'separate') {
+                    const billsToSave = isRetryMode ? recoveredBills : null;
+                    const savedCount = await buildAndDownloadSeparatePdfs(billsToSave);
+                    finalMsg = `Done! Downloaded ${savedCount} separate bill PDF(s) to Downloads.`;
+                } else {
+                    setStatus(`Merging ${fetchedPdfs.size} PDF(s) with blank separators...`);
+                    const { mergedCount, popupOpened } = await buildAndOpenMergedPdf();
+                    finalMsg = `Done! Merged ${mergedCount} PDF(s) total`;
+                    if (isRetryMode) finalMsg += ` (+${newlyFetched} recovered)`;
+                    finalMsg += '.';
+                    if (!popupOpened) {
+                        finalMsg += '\nPop-up blocked — click "Open Merged PDF" or "Download PDF" above.';
+                    }
                 }
+
                 if (failedPrintItems.length > 0) {
                     finalMsg += `\nFailed (${failedPrintItems.length}):\n` +
                         failedPrintItems.map(f => `${f.billNo} - ${f.optName} (${f.reason})`).join('\n');
@@ -1126,17 +1236,14 @@
         let cycle = 0;
 
         try {
-            // Initial step 1: Report -> BT Report
             setStatus('Auto Refresh: Opening BT Report...');
             await navigateViaSidebar('Report', '/ebilling/bt-report', 'BT Report');
             if (shouldStop) return;
 
-            // Initial step 2: JIT-Billing -> Received FTO
             setStatus('Auto Refresh: Opening Received FTO...');
             await navigateViaSidebar('JIT-Billing', '/ebilling/receive-advice', 'Received FTO');
             if (shouldStop) return;
 
-            // Continuous loop: Bill List <-> Received FTO every N seconds
             while (!shouldStop) {
                 cycle++;
 
