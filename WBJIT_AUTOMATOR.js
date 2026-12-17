@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         WBJIT Bill Print, Submit & Auto-Refresh Suite
+// @name         WBJIT Bill Print, Submit, Auto-Refresh & Failed Beneficiary Suite
 // @namespace    http://tampermonkey.net/
-// @version      2.5
-// @description  Three-module WBJIT tool: BILL PRINT (Single Merged PDF or Separate <BillNo>.pdf downloads), BILL SUBMIT, and background-safe AUTO REFRESH
+// @version      2.6
+// @description  Four-module WBJIT tool: BILL PRINT, BILL SUBMIT, background-safe AUTO REFRESH, and FAILED BENF (extract & export failed beneficiary CSV)
 // @match        *://*.wbifms.gov.in/*
 // @match        *://wbifms.gov.in/*
 // @match        *://*.wb.gov.in/*
@@ -15,7 +15,7 @@
 (function () {
     'use strict';
 
-    console.log('[WBJIT Suite] Script v2.5 loaded on:', window.location.href);
+    console.log('[WBJIT Suite] Script v2.6 loaded on:', window.location.href);
 
     const TARGET_OPTIONS = [
         'TR 26A PDF',
@@ -34,7 +34,7 @@
     const REFRESH_STORAGE_KEY = 'wbjit-suite.refresh-interval';
     const PRINT_MODE_STORAGE_KEY = 'wbjit-suite.print-mode';
 
-    let activeTab = 'print'; // 'print' | 'submit' | 'refresh'
+    let activeTab = 'print'; // 'print' | 'submit' | 'refresh' | 'failed'
     let isRunning = false;
     let shouldStop = false;
     let captureResolver = null;
@@ -49,6 +49,9 @@
 
     // BILL SUBMIT state
     let failedSubmitBills = [];
+
+    // FAILED BENEFICIARY EXPORT state
+    let failedBeneficiaryRows = [];
 
     // =========================================================
     // 1. INTERCEPT NEW-TAB PDF OPENS (window.open & <a>.click)
@@ -241,27 +244,61 @@
         await sleep(500);
     }
 
-    function getPaginator() {
-        return document.querySelector('ebilling-generated-bills p-paginator');
+    async function navigateToFailedBeneficiaryReport() {
+        const sidebarBtn = await waitForElement('button.sidebar-icon-btn[aria-label="Report"]', 8000);
+        if (!sidebarBtn) throw new Error('Sidebar "Report" button not found');
+        sidebarBtn.click();
+
+        const beneficiaryParent = await waitForElement(() => {
+            return Array.from(document.querySelectorAll('.floating-submenu div.submenu-link.submenu-link--parent'))
+                .find(el => el.textContent.trim().toLowerCase().includes('beneficiary'));
+        }, 6000);
+        if (!beneficiaryParent) throw new Error('Submenu "Beneficiary" item not found');
+        beneficiaryParent.click();
+
+        const reportLink = await waitForElement(() => {
+            return document.querySelector('a.submenu-link[href="/ebilling/failed-transaction-beneficiary-report"]') ||
+                Array.from(document.querySelectorAll('.floating-submenu a.submenu-link')).find(
+                    a => a.textContent.trim().toLowerCase().includes('failed transaction beneficiary report')
+                );
+        }, 6000);
+        if (!reportLink) throw new Error('Submenu "Failed Transaction Beneficiary Report" link not found');
+        reportLink.click();
+
+        const table = await waitForElement('jitbilling-failed-transaction-beneficiary-report table.p-datatable-table', STEP_TIMEOUT_MS);
+        if (!table) throw new Error('Failed Transaction Beneficiary Report table did not load');
+        await waitForLoaderDone(STEP_TIMEOUT_MS);
+        await sleep(500);
     }
 
-    function getCurrentPageState() {
-        const paginator = getPaginator();
+    function resolveScopeElement(scope = 'ebilling-generated-bills') {
+        if (typeof scope === 'string') return document.querySelector(scope);
+        return scope;
+    }
+
+    function getPaginator(scope = 'ebilling-generated-bills') {
+        const root = resolveScopeElement(scope);
+        return root ? root.querySelector('p-paginator') : null;
+    }
+
+    function getCurrentPageState(scope = 'ebilling-generated-bills') {
+        const root = resolveScopeElement(scope);
+        const paginator = getPaginator(root);
         const report = paginator?.querySelector('.p-paginator-current')?.textContent.trim() || '';
-        const firstBill = document.querySelector('ebilling-generated-bills tbody.p-datatable-tbody > tr td:nth-child(3)')?.textContent.trim() || '';
-        return `${report}|${firstBill}`;
+        const firstRow = root?.querySelector('tbody.p-datatable-tbody > tr')?.textContent.trim() || '';
+        return `${report}|${firstRow}`;
     }
 
     function isButtonDisabled(btn) {
         return !btn || btn.disabled || btn.classList.contains('p-disabled');
     }
 
-    async function waitForPageChange(prevState) {
+    async function waitForPageChange(prevState, scope = 'ebilling-generated-bills') {
         const start = Date.now();
         while (Date.now() - start < PAGE_TIMEOUT_MS) {
             await sleep(150);
             if (isLoaderVisible()) continue;
-            if (getCurrentPageState() !== prevState) {
+            if (getCurrentPageState(scope) !== prevState) {
                 await sleep(300);
                 return true;
             }
@@ -269,26 +306,26 @@
         return false;
     }
 
-    async function goToFirstPage() {
-        const paginator = getPaginator();
+    async function goToFirstPage(scope = 'ebilling-generated-bills') {
+        const paginator = getPaginator(scope);
         if (!paginator) return;
         const firstBtn = paginator.querySelector('.p-paginator-first');
         if (!isButtonDisabled(firstBtn)) {
-            const prevState = getCurrentPageState();
+            const prevState = getCurrentPageState(scope);
             firstBtn.click();
-            await waitForPageChange(prevState);
+            await waitForPageChange(prevState, scope);
         }
     }
 
-    async function goToNextPage() {
-        const paginator = getPaginator();
+    async function goToNextPage(scope = 'ebilling-generated-bills') {
+        const paginator = getPaginator(scope);
         if (!paginator) return false;
         const nextBtn = paginator.querySelector('.p-paginator-next');
         if (isButtonDisabled(nextBtn)) return false;
 
-        const prevState = getCurrentPageState();
+        const prevState = getCurrentPageState(scope);
         nextBtn.click();
-        await waitForPageChange(prevState);
+        await waitForPageChange(prevState, scope);
         return true;
     }
 
@@ -379,11 +416,19 @@
         box.innerHTML = `
             <style>
                 #wbjit-suite-box {
-                    position: fixed; top: 80px; right: 20px; width: 360px;
+                    position: fixed; top: 80px; right: 20px; width: 410px;
+                    max-width: calc(100vw - 24px); box-sizing: border-box;
                     background: #1e293b; color: #f8fafc; border-radius: 10px;
                     box-shadow: 0 10px 25px rgba(0,0,0,0.4); z-index: 999999;
                     font-family: system-ui, -apple-system, sans-serif; font-size: 13px;
                     border: 1px solid #334155; overflow: hidden;
+                }
+                #wbjit-suite-box *, #wbjit-suite-box *::before, #wbjit-suite-box *::after {
+                    box-sizing: border-box;
+                }
+                #wbjit-suite-box button {
+                    font-family: inherit; box-shadow: none; min-width: 0; margin: 0;
+                    text-transform: none; letter-spacing: normal;
                 }
                 #wbjit-header {
                     background: #0f172a; padding: 9px 12px; cursor: move;
@@ -408,16 +453,22 @@
                     70%  { box-shadow: 0 0 0 7px rgba(34, 197, 94, 0); }
                     100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
                 }
-                #wbjit-tabs {
-                    display: none; background: #0f172a; border-bottom: 1px solid #334155;
+                #wbjit-suite-box #wbjit-tabs {
+                    display: none; grid-template-columns: repeat(4, minmax(0, 1fr));
+                    width: 100%; background: #0f172a; border-bottom: 1px solid #334155;
                 }
-                .wbjit-tab {
-                    flex: 1; padding: 8px 4px; border: none; background: transparent;
-                    color: #94a3b8; font-weight: 600; font-size: 11px; cursor: pointer;
+                #wbjit-suite-box #wbjit-tabs button.wbjit-tab {
+                    width: 100%; padding: 8px 2px; border: none; border-radius: 0;
+                    background: transparent; color: #94a3b8; font-weight: 600;
+                    font-size: 10.5px; line-height: 1.2; cursor: pointer;
                     border-bottom: 2px solid transparent; transition: all 0.15s;
+                    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
                 }
-                .wbjit-tab.active {
-                    color: #fff; background: #1e293b; border-bottom-color: #ea580c;
+                #wbjit-suite-box #wbjit-tabs button.wbjit-tab:hover {
+                    color: #e2e8f0; background: rgba(255,255,255,0.04);
+                }
+                #wbjit-suite-box #wbjit-tabs button.wbjit-tab.active {
+                    color: #fff; background: #1e293b; border-bottom: 2px solid #ea580c;
                 }
                 #wbjit-body { display: none; padding: 10px 12px; }
                 .wbjit-section-label {
@@ -465,21 +516,29 @@
                     color: #cbd5e1; padding: 1px 5px; border-radius: 4px;
                 }
                 .wbjit-btn-row { display: flex; gap: 6px; margin-top: 8px; }
-                .wbjit-btn {
+                #wbjit-suite-box .wbjit-btn {
                     flex: 1; padding: 7px 10px; border: none; border-radius: 6px;
                     font-weight: 600; cursor: pointer; font-size: 12px; color: #fff;
                 }
-                #wbjit-scan { background: #2563eb; }
-                #wbjit-start-print { background: #ea580c; }
-                #wbjit-retry-print { background: #d97706; display: none; }
-                #wbjit-start-submit { background: #16a34a; }
-                #wbjit-retry-submit { background: #d97706; display: none; }
-                #wbjit-start-refresh { background: #0891b2; }
-                #wbjit-stop { background: #dc2626; display: none; }
+                #wbjit-suite-box #wbjit-scan {
+                    background: #2563eb;
+                    flex: 0 0 auto;
+                    width: auto;
+                    padding: 4px 10px;
+                    white-space: nowrap;
+                }
+                #wbjit-suite-box #wbjit-start-print { background: #ea580c; }
+                #wbjit-suite-box #wbjit-retry-print { background: #d97706; display: none; }
+                #wbjit-suite-box #wbjit-start-submit { background: #16a34a; }
+                #wbjit-suite-box #wbjit-retry-submit { background: #d97706; display: none; }
+                #wbjit-suite-box #wbjit-start-refresh { background: #0891b2; }
+                #wbjit-suite-box #wbjit-start-failed { background: #7c3aed; }
+                #wbjit-suite-box #wbjit-download-failed-csv { background: #0284c7; display: none; }
+                #wbjit-suite-box #wbjit-stop { background: #dc2626; display: none; }
                 #wbjit-output-row { display: none; margin-top: 6px; }
-                #wbjit-open-pdf { background: #16a34a; }
-                #wbjit-download-pdf { background: #0284c7; }
-                #wbjit-toggle { background: none; border: none; color: #94a3b8; cursor: pointer; font-size: 16px; line-height: 1; padding: 0 4px; }
+                #wbjit-suite-box #wbjit-open-pdf { background: #16a34a; }
+                #wbjit-suite-box #wbjit-download-pdf { background: #0284c7; }
+                #wbjit-suite-box #wbjit-toggle { background: none; border: none; border-radius: 4px; color: #94a3b8; cursor: pointer; font-size: 16px; line-height: 1; padding: 0 4px; }
                 #wbjit-status {
                     margin-top: 8px; font-size: 11.5px; color: #cbd5e1;
                     background: #0f172a; padding: 6px 8px; border-radius: 6px;
@@ -509,7 +568,7 @@
             <div id="wbjit-header">
                 <div class="wbjit-header-title">
                     <span id="wbjit-live-dot" title="Idle"></span>
-                    <span>WBJIT Bill Suite (v2.5)</span>
+                    <span>WBJIT Bill Suite (v2.6)</span>
                 </div>
                 <button id="wbjit-toggle" title="Expand/Minimize">+</button>
             </div>
@@ -517,13 +576,14 @@
                 <button id="tab-print" class="wbjit-tab active">BILL PRINT</button>
                 <button id="tab-submit" class="wbjit-tab">BILL SUBMIT</button>
                 <button id="tab-refresh" class="wbjit-tab">AUTO REFRESH</button>
+                <button id="tab-failed" class="wbjit-tab">FAILED BENF</button>
             </div>
             <div id="wbjit-body">
                 <!-- Shared Bill Selector (hidden on AUTO REFRESH tab) -->
                 <div id="wbjit-shared-selector">
                     <div class="wbjit-controls-top">
                         <label><input type="checkbox" id="wbjit-select-all" checked> Select All (<span id="wbjit-count">0</span>)</label>
-                        <button id="wbjit-scan" class="wbjit-btn" style="flex:0; padding:3px 8px;">Scan All Pages</button>
+                        <button id="wbjit-scan" class="wbjit-btn">Scan All Pages</button>
                     </div>
                     <input type="text" id="wbjit-search" placeholder="Search bill no, date, or page (e.g. P2)..." autocomplete="off">
                     <div id="wbjit-bill-list">Click "Scan All Pages" when ready.</div>
@@ -578,6 +638,17 @@
                     </div>
                 </div>
 
+                <!-- FAILED BENF Controls -->
+                <div id="wbjit-panel-failed" style="display:none;">
+                    <div class="wbjit-info-box">
+                        Opens <b>Report → Beneficiary → Failed Transaction Beneficiary Report</b>, collects all failed Bill Numbers across every page, searches each in <b>Bill/FTO Search</b>, extracts failed beneficiary details, and exports a single <b>CSV</b>.
+                    </div>
+                    <div class="wbjit-btn-row">
+                        <button id="wbjit-start-failed" class="wbjit-btn">Fetch &amp; Export CSV</button>
+                        <button id="wbjit-download-failed-csv" class="wbjit-btn">Download CSV</button>
+                    </div>
+                </div>
+
                 <!-- Shared Stop & Status -->
                 <div class="wbjit-btn-row">
                     <button id="wbjit-stop" class="wbjit-btn">Stop</button>
@@ -623,7 +694,7 @@
         toggleBtn.addEventListener('click', () => {
             const hidden = body.style.display === 'none' || getComputedStyle(body).display === 'none';
             body.style.display = hidden ? 'block' : 'none';
-            tabsBar.style.display = hidden ? 'flex' : 'none';
+            tabsBar.style.display = hidden ? 'grid' : 'none';
             toggleBtn.textContent = hidden ? '−' : '+';
         });
 
@@ -634,15 +705,19 @@
             box.querySelector('#tab-print').classList.toggle('active', tab === 'print');
             box.querySelector('#tab-submit').classList.toggle('active', tab === 'submit');
             box.querySelector('#tab-refresh').classList.toggle('active', tab === 'refresh');
+            box.querySelector('#tab-failed').classList.toggle('active', tab === 'failed');
 
-            box.querySelector('#wbjit-shared-selector').style.display = tab === 'refresh' ? 'none' : 'block';
+            const showBillSelector = tab === 'print' || tab === 'submit';
+            box.querySelector('#wbjit-shared-selector').style.display = showBillSelector ? 'block' : 'none';
             box.querySelector('#wbjit-panel-print').style.display = tab === 'print' ? 'block' : 'none';
             box.querySelector('#wbjit-panel-submit').style.display = tab === 'submit' ? 'block' : 'none';
             box.querySelector('#wbjit-panel-refresh').style.display = tab === 'refresh' ? 'block' : 'none';
+            box.querySelector('#wbjit-panel-failed').style.display = tab === 'failed' ? 'block' : 'none';
         }
         box.querySelector('#tab-print').addEventListener('click', () => switchTab('print'));
         box.querySelector('#tab-submit').addEventListener('click', () => switchTab('submit'));
         box.querySelector('#tab-refresh').addEventListener('click', () => switchTab('refresh'));
+        box.querySelector('#tab-failed').addEventListener('click', () => switchTab('failed'));
 
         // Live search filter
         const searchInput = box.querySelector('#wbjit-search');
@@ -688,6 +763,12 @@
         box.querySelector('#wbjit-start-submit').addEventListener('click', () => runSubmitBatch(false));
         box.querySelector('#wbjit-retry-submit').addEventListener('click', () => runSubmitBatch(true));
         box.querySelector('#wbjit-start-refresh').addEventListener('click', runAutoRefresh);
+        box.querySelector('#wbjit-start-failed').addEventListener('click', runFailedBeneficiaryExport);
+        box.querySelector('#wbjit-download-failed-csv').addEventListener('click', () => {
+            if (failedBeneficiaryRows.length > 0) {
+                downloadFailedBeneficiaryCsv(failedBeneficiaryRows);
+            }
+        });
         box.querySelector('#wbjit-stop').addEventListener('click', () => {
             shouldStop = true;
             setStatus('Stopping...');
@@ -731,6 +812,11 @@
             rs.style.display = failedSubmitBills.length > 0 && !isRunning ? 'block' : 'none';
             rs.textContent = `Retry Failed (${failedSubmitBills.length})`;
         }
+        const df = document.getElementById('wbjit-download-failed-csv');
+        if (df) {
+            df.style.display = failedBeneficiaryRows.length > 0 && !isRunning ? 'block' : 'none';
+            df.textContent = `Download CSV (${failedBeneficiaryRows.length})`;
+        }
     }
 
     function setRunningUI(running, jobLabel = 'Running...') {
@@ -738,6 +824,7 @@
         document.getElementById('wbjit-start-print').style.display = running ? 'none' : 'block';
         document.getElementById('wbjit-start-submit').style.display = running ? 'none' : 'block';
         document.getElementById('wbjit-start-refresh').style.display = running ? 'none' : 'block';
+        document.getElementById('wbjit-start-failed').style.display = running ? 'none' : 'block';
         document.getElementById('wbjit-stop').style.display = running ? 'block' : 'none';
         setLiveDot(running, running ? jobLabel : 'Idle');
         updateRetryButtons();
@@ -1284,7 +1371,325 @@
     }
 
     // =========================================================
-    // 8. KEEP UI ALIVE ACROSS ALL LOGGED-IN JIT BILLING PAGES
+    // 8. MODULE 4: FAILED TRANSACTION BENEFICIARY CSV EXPORT
+    // =========================================================
+    function setAngularInputValue(inputEl, value) {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+        inputEl.focus();
+        if (setter) {
+            setter.call(inputEl, value);
+        } else {
+            inputEl.value = value;
+        }
+        inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+        inputEl.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    function escapeCsvCell(val) {
+        const str = String(val ?? '').replace(/\r?\n/g, ' ').trim();
+        if (/[",]/.test(str)) {
+            return `"${str.replace(/"/g, '""')}"`;
+        }
+        return str;
+    }
+
+    function escapeCsvTextId(val) {
+        const str = String(val ?? '').replace(/\r?\n/g, ' ').trim();
+        if (!str) return '';
+        if (/^\d+$/.test(str)) {
+            return `"=""${str.replace(/"/g, '""')}"""`;
+        }
+        return escapeCsvCell(str);
+    }
+
+    function downloadFailedBeneficiaryCsv(rows) {
+        const headers = [
+            'Bill Number',
+            'Bill Reference No',
+            'Beneficiary Name',
+            'Failed Reason Description',
+            'Failed Amount'
+        ];
+        const lines = [headers.map(escapeCsvCell).join(',')];
+        for (const r of rows) {
+            lines.push([
+                escapeCsvTextId(r.billNo),
+                escapeCsvTextId(r.billRefNo),
+                escapeCsvCell(r.beneficiaryName),
+                escapeCsvCell(r.failedReason),
+                escapeCsvCell(r.failedAmount)
+            ].join(','));
+        }
+        const csvContent = '\uFEFF' + lines.join('\r\n');
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const today = new Date().toISOString().slice(0, 10);
+        triggerBrowserDownload(blob, `WBJIT_Failed_Beneficiaries_${today}.csv`);
+    }
+
+    async function collectFailedReportBillNumbers() {
+        const reportSelector = 'jitbilling-failed-transaction-beneficiary-report';
+        await goToFirstPage(reportSelector);
+
+        const billNos = [];
+        const seen = new Set();
+        let pageNum = 1;
+
+        while (!shouldStop) {
+            setStatus(`Failed Benf: Scanning report Page ${pageNum}...`);
+            const rows = document.querySelectorAll(`${reportSelector} table.p-datatable-table tbody.p-datatable-tbody > tr`);
+            rows.forEach((tr) => {
+                const billSpan = tr.querySelector('td:first-child span.font-bold');
+                const billNo = billSpan?.textContent.trim() || '';
+                if (billNo && !seen.has(billNo)) {
+                    seen.add(billNo);
+                    billNos.push(billNo);
+                }
+            });
+
+            const moved = await goToNextPage(reportSelector);
+            if (!moved) break;
+            pageNum++;
+        }
+
+        return billNos;
+    }
+
+    function findFailedBeneficiaryDialog() {
+        return Array.from(document.querySelectorAll('div[role="dialog"].p-dialog')).find((dlg) => {
+            if (dlg.offsetParent === null) return false;
+            const title = dlg.querySelector('.p-dialog-title')?.textContent.trim().toLowerCase() || '';
+            return title.includes('failed beneficiary list');
+        }) || null;
+    }
+
+    async function extractFailedDialogRows(dialogEl, billNo) {
+        const table = await waitForElement(() => dialogEl.querySelector('table.p-datatable-table'), STEP_TIMEOUT_MS);
+        if (!table) throw new Error('Failed Beneficiary List table did not load');
+        await waitForLoaderDone(STEP_TIMEOUT_MS);
+        await waitForElement(() => dialogEl.querySelector('table.p-datatable-table tbody.p-datatable-tbody > tr'), 8000);
+
+        const headers = Array.from(table.querySelectorAll('thead th')).map(th => th.textContent.trim().toLowerCase());
+        const findColIdx = (needle, fallbackIdx) => {
+            const idx = headers.findIndex(h => h.includes(needle));
+            return idx !== -1 ? idx : fallbackIdx;
+        };
+        const refIdx = findColIdx('bill reference', 0);
+        const nameIdx = findColIdx('beneficiary name', 1);
+        const reasonIdx = findColIdx('failed reason', 6);
+        const amountIdx = findColIdx('failed amount', 7);
+
+        await goToFirstPage(dialogEl);
+
+        const extracted = [];
+        let pageNum = 1;
+
+        while (!shouldStop) {
+            const trs = dialogEl.querySelectorAll('table.p-datatable-table tbody.p-datatable-tbody > tr');
+            trs.forEach((tr) => {
+                const tds = tr.querySelectorAll('td');
+                if (tds.length < 4) return;
+                const refCell = tds[refIdx];
+                const billRefNo = refCell?.querySelector('.ref-number')?.textContent.trim() || refCell?.textContent.trim() || '';
+                const beneficiaryName = tds[nameIdx]?.textContent.trim() || '';
+                const failedReason = tds[reasonIdx]?.textContent.trim() || '';
+                const failedAmount = tds[amountIdx]?.textContent.trim() || '';
+
+                if (billRefNo || beneficiaryName || failedReason || failedAmount) {
+                    extracted.push({
+                        billNo,
+                        billRefNo,
+                        beneficiaryName,
+                        failedReason,
+                        failedAmount
+                    });
+                }
+            });
+
+            const moved = await goToNextPage(dialogEl);
+            if (!moved) break;
+            pageNum++;
+        }
+
+        return extracted;
+    }
+
+    async function closeFailedBeneficiaryDialog(dialogEl) {
+        if (!dialogEl) return;
+        const closeBtn = dialogEl.querySelector('button.p-dialog-header-close');
+        if (closeBtn) {
+            closeBtn.click();
+            await waitForElement(() => !findFailedBeneficiaryDialog(), 5000);
+            await sleep(250);
+        }
+    }
+
+    async function ensureBillSearchReady() {
+        const backBtn = document.querySelector('jitbilling-bill-fto-search button.back-to-category');
+        if (backBtn && !backBtn.classList.contains('hidden') && backBtn.offsetParent !== null) {
+            backBtn.click();
+            await waitForLoaderDone(STEP_TIMEOUT_MS);
+            await sleep(300);
+        }
+
+        const searchInput = await waitForElement(() => {
+            const inp = document.querySelector('jitbilling-bill-fto-search input.bill-search-input');
+            return inp && inp.offsetParent !== null ? inp : null;
+        }, 5000);
+
+        if (!searchInput) {
+            await navigateViaSidebar('JIT-Billing', '/ebilling/bill-fto-search', 'Bill/FTO Search');
+            await waitForElement('jitbilling-bill-fto-search input.bill-search-input', STEP_TIMEOUT_MS);
+        }
+    }
+
+    async function runFailedBeneficiaryExport() {
+        if (isRunning) return;
+        if (!document.querySelector('app-sidebar-menu')) {
+            alert('Please log in to the JIT-Billing portal first.');
+            return;
+        }
+
+        shouldStop = false;
+        isCapturing = false;
+        failedBeneficiaryRows = [];
+        setRunningUI(true, 'FAILED BENF running');
+
+        const failedBills = [];
+
+        try {
+            // 1. Open Report -> Beneficiary -> Failed Transaction Beneficiary Report
+            setStatus('Failed Benf: Opening Failed Transaction Beneficiary Report...');
+            await navigateToFailedBeneficiaryReport();
+            if (shouldStop) return;
+
+            // 2. Collect all Bill Numbers across all pages
+            const billNos = await collectFailedReportBillNumbers();
+            if (shouldStop) return;
+            if (billNos.length === 0) {
+                setStatus('Failed Benf: No failed bills found in the report table.');
+                return;
+            }
+
+            // 3. Open JIT-Billing -> Bill/FTO Search
+            setStatus(`Failed Benf: Found ${billNos.length} bill(s). Opening Bill/FTO Search...`);
+            await navigateViaSidebar('JIT-Billing', '/ebilling/bill-fto-search', 'Bill/FTO Search');
+            const searchReady = await waitForElement('jitbilling-bill-fto-search input.bill-search-input', STEP_TIMEOUT_MS);
+            if (!searchReady) throw new Error('Bill/FTO Search page did not load');
+
+            // 4. Process each Bill Number one by one
+            for (let i = 0; i < billNos.length; i++) {
+                if (shouldStop) break;
+                const billNo = billNos[i];
+                const prefix = `[${i + 1}/${billNos.length}] ${billNo}`;
+
+                try {
+                    await ensureBillSearchReady();
+
+                    // Select "Bill No" toggle button
+                    setStatus(`${prefix}\nSelecting "Bill No" & entering bill number...`);
+                    const billNoBtn = await waitForElement(() => {
+                        return document.querySelector('jitbilling-bill-fto-search button.btn1') ||
+                            Array.from(document.querySelectorAll('jitbilling-bill-fto-search .bill-type-toggle button'))
+                                .find(b => b.textContent.trim().toLowerCase().includes('bill no'));
+                    }, 6000);
+                    if (!billNoBtn) throw new Error('"Bill No" toggle button not found');
+                    billNoBtn.click();
+
+                    // Paste Bill Number into search input
+                    const inputEl = await waitForElement('jitbilling-bill-fto-search input.bill-search-input', 6000);
+                    if (!inputEl) throw new Error('Bill search input box not found');
+                    setAngularInputValue(inputEl, '');
+                    await sleep(80);
+                    setAngularInputValue(inputEl, billNo);
+
+                    // Wait for Search button to become enabled, then click
+                    const searchBtn = await waitForElement(() => {
+                        const btn = document.querySelector('jitbilling-bill-fto-search p-button[icon="pi pi-search"] button');
+                        if (!btn || btn.disabled) return null;
+                        const wrapper = btn.closest('p-button');
+                        if (wrapper && wrapper.classList.contains('p-disabled')) return null;
+                        return btn;
+                    }, 6000);
+                    if (!searchBtn) throw new Error('Search button stayed disabled');
+                    searchBtn.click();
+
+                    // Wait for BILL LIST table row with matching Bill Number
+                    setStatus(`${prefix}\nSearching bill...`);
+                    await waitForLoaderDone(STEP_TIMEOUT_MS);
+                    const matchingRow = await waitForElement(() => {
+                        const rows = Array.from(document.querySelectorAll('jitbilling-bill-fto-search .table-card table.p-datatable-table tbody.p-datatable-tbody > tr'));
+                        return rows.find(tr => {
+                            const tds = tr.querySelectorAll('td');
+                            return tds.length >= 2 && tds[1].textContent.trim() === billNo;
+                        }) || null;
+                    }, STEP_TIMEOUT_MS);
+                    if (!matchingRow) throw new Error('Bill row not found in search results');
+
+                    // Click Track button
+                    setStatus(`${prefix}\nOpening bill tracking...`);
+                    const trackBtn = matchingRow.querySelector('button[label="Track"]') ||
+                        Array.from(matchingRow.querySelectorAll('button')).find(b => b.textContent.trim().toLowerCase() === 'track');
+                    if (!trackBtn) throw new Error('"Track" button not found');
+                    trackBtn.scrollIntoView({ block: 'center' });
+                    trackBtn.click();
+                    await waitForLoaderDone(STEP_TIMEOUT_MS);
+
+                    // Find Failure Beneficiary List panel and click "View List"
+                    setStatus(`${prefix}\nOpening Failure Beneficiary List...`);
+                    const viewListBtn = await waitForElement(() => {
+                        const panels = Array.from(document.querySelectorAll('jitbilling-bill-fto-search p-panel'));
+                        const failPanel = panels.find(p =>
+                            p.querySelector('.p-panel-header')?.textContent.toLowerCase().includes('failure beneficiary list')
+                        );
+                        if (!failPanel) return null;
+                        return failPanel.querySelector('p-button[label="View List"] button') ||
+                            Array.from(failPanel.querySelectorAll('button')).find(b => b.textContent.trim().toLowerCase().includes('view list'));
+                    }, STEP_TIMEOUT_MS);
+                    if (!viewListBtn) throw new Error('"View List" button not found in Failure Beneficiary List');
+                    viewListBtn.scrollIntoView({ block: 'center' });
+                    viewListBtn.click();
+
+                    // Wait for Failed Beneficiary List dialog & extract all pages
+                    setStatus(`${prefix}\nExtracting failed beneficiary rows...`);
+                    const dialogEl = await waitForElement(findFailedBeneficiaryDialog, STEP_TIMEOUT_MS);
+                    if (!dialogEl) throw new Error('"Failed Beneficiary List" popup did not open');
+
+                    const rows = await extractFailedDialogRows(dialogEl, billNo);
+                    failedBeneficiaryRows.push(...rows);
+
+                    await closeFailedBeneficiaryDialog(dialogEl);
+                    await sleep(STEP_DELAY_MS);
+                } catch (err) {
+                    failedBills.push({ billNo, reason: err.message });
+                    try {
+                        const openDlg = findFailedBeneficiaryDialog();
+                        if (openDlg) await closeFailedBeneficiaryDialog(openDlg);
+                    } catch (_) { }
+                }
+            }
+
+            if (failedBeneficiaryRows.length > 0) {
+                downloadFailedBeneficiaryCsv(failedBeneficiaryRows);
+            }
+
+            let summary = `${shouldStop ? 'Stopped' : 'Done'}! Extracted ${failedBeneficiaryRows.length} failed beneficiary record(s) across ${billNos.length} bill(s).`;
+            if (failedBeneficiaryRows.length > 0) {
+                summary += '\nCSV downloaded to Downloads.';
+            }
+            if (failedBills.length > 0) {
+                summary += `\nErrors (${failedBills.length}):\n` +
+                    failedBills.map(f => `${f.billNo} (${f.reason})`).join('\n');
+            }
+            setStatus(summary);
+        } catch (err) {
+            setStatus(`Failed Benf stopped with error: ${err.message}`);
+        } finally {
+            setRunningUI(false);
+        }
+    }
+
+    // =========================================================
+    // 9. KEEP UI ALIVE ACROSS ALL LOGGED-IN JIT BILLING PAGES
     // =========================================================
     function syncUI() {
         const onAppPage = document.querySelector('app-sidebar-menu') ||
