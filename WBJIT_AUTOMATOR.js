@@ -19,7 +19,7 @@
 
     const TARGET_OPTIONS = [
         'TR 26A PDF',
-        'BILL DETAILS',
+        'SANCTION DETAILS',
         'ECS',
         'VOUCHER DETAILS'
     ];
@@ -245,29 +245,43 @@
         await sleep(500);
     }
 
+    /**
+     * Navigates to the failed bill/beneficiary report via Report -> Bill Wise Failed Report
+     * (falling back to Report -> Beneficiary if the legacy nested submenu is present).
+     */
     async function navigateToFailedBeneficiaryReport() {
         const sidebarBtn = await waitForElement('button.sidebar-icon-btn[aria-label="Report"]', 8000);
         if (!sidebarBtn) throw new Error('Sidebar "Report" button not found');
         sidebarBtn.click();
 
-        const beneficiaryParent = await waitForElement(() => {
-            return Array.from(document.querySelectorAll('.floating-submenu div.submenu-link.submenu-link--parent'))
-                .find(el => el.textContent.trim().toLowerCase().includes('beneficiary'));
-        }, 6000);
-        if (!beneficiaryParent) throw new Error('Submenu "Beneficiary" item not found');
-        beneficiaryParent.click();
-
-        const reportLink = await waitForElement(() => {
+        const findReportLink = () => {
             return document.querySelector('a.submenu-link[href="/ebilling/failed-transaction-beneficiary-report"]') ||
-                Array.from(document.querySelectorAll('.floating-submenu a.submenu-link')).find(
-                    a => a.textContent.trim().toLowerCase().includes('failed transaction beneficiary report')
-                );
+                Array.from(document.querySelectorAll('.floating-submenu a.submenu-link')).find((a) => {
+                    const text = a.textContent.trim().toLowerCase();
+                    return text.includes('bill wise failed report') ||
+                        text.includes('failed transaction beneficiary report');
+                });
+        };
+
+        const firstMatch = await waitForElement(() => {
+            const directLink = findReportLink();
+            if (directLink) return { type: 'link', el: directLink };
+            const parent = Array.from(document.querySelectorAll('.floating-submenu div.submenu-link.submenu-link--parent'))
+                .find(el => el.textContent.trim().toLowerCase().includes('beneficiary'));
+            return parent ? { type: 'parent', el: parent } : null;
         }, 6000);
-        if (!reportLink) throw new Error('Submenu "Failed Transaction Beneficiary Report" link not found');
+        if (!firstMatch) throw new Error('Submenu "Bill Wise Failed Report" link not found');
+
+        let reportLink = firstMatch.type === 'link' ? firstMatch.el : null;
+        if (firstMatch.type === 'parent') {
+            firstMatch.el.click();
+            reportLink = await waitForElement(findReportLink, 6000);
+        }
+        if (!reportLink) throw new Error('Submenu "Bill Wise Failed Report" link not found');
         reportLink.click();
 
         const table = await waitForElement('jitbilling-failed-transaction-beneficiary-report table.p-datatable-table', STEP_TIMEOUT_MS);
-        if (!table) throw new Error('Failed Transaction Beneficiary Report table did not load');
+        if (!table) throw new Error('Bill Wise Failed Report table did not load');
         await waitForLoaderDone(STEP_TIMEOUT_MS);
         await sleep(500);
     }
@@ -656,7 +670,7 @@
                 <!-- FAILED BENF Controls -->
                 <div id="wbjit-panel-failed" style="display:none;">
                     <div class="wbjit-info-box">
-                        Opens <b>Report → Beneficiary → Failed Transaction Beneficiary Report</b>, collects all failed Bill Numbers across every page, searches each in <b>Bill/FTO Search</b>, extracts failed beneficiary details, and exports a single <b>CSV</b>.
+                        Opens <b>Report → Bill Wise Failed Report</b>, collects all failed Bill Numbers across every page, searches each in <b>Bill/FTO Search</b>, extracts failed beneficiary details, and exports a single <b>CSV</b>.
                     </div>
                     <div class="wbjit-btn-row">
                         <button id="wbjit-start-failed" class="wbjit-btn">Fetch &amp; Export CSV</button>
@@ -1036,7 +1050,15 @@
             bill.dropdown.click();
 
             const items = await waitForDropdownItems();
-            const targetItem = items.find(li => li.textContent.trim().toUpperCase().includes(optName));
+            const matchOption = (li, label) => {
+                const text = li.textContent.trim().toUpperCase();
+                const aria = (li.getAttribute('aria-label') || '').trim().toUpperCase();
+                return text.includes(label) || aria.includes(label);
+            };
+            let targetItem = items.find(li => matchOption(li, optName));
+            if (!targetItem && optName === 'SANCTION DETAILS') {
+                targetItem = items.find(li => matchOption(li, 'BILL DETAILS'));
+            }
 
             if (!targetItem) {
                 document.body.click();
@@ -1605,8 +1627,8 @@
         const failedBills = [];
 
         try {
-            // 1. Open Report -> Beneficiary -> Failed Transaction Beneficiary Report
-            setStatus('Failed Benf: Opening Failed Transaction Beneficiary Report...');
+            // 1. Open Report -> Bill Wise Failed Report
+            setStatus('Failed Benf: Opening Bill Wise Failed Report...');
             await navigateToFailedBeneficiaryReport();
             if (shouldStop) return;
 

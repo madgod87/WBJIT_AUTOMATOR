@@ -16,7 +16,7 @@ A Tampermonkey userscript (**v2.6**) for automating repetitive billing workflows
 ### Module 1: `BILL PRINT` (Merged or Separate Bill PDFs)
 - **Configurable Document Types**: Choose which PDFs to include per bill:
   - `TR 26A PDF`
-  - `BILL DETAILS`
+  - `SANCTION DETAILS`
   - `ECS`
   - `VOUCHER DETAILS`
 - **Two Persistent Output Modes** (saved to `localStorage` under `wbjit-suite.print-mode`):
@@ -48,7 +48,7 @@ A Tampermonkey userscript (**v2.6**) for automating repetitive billing workflows
 
 ### Module 4: `FAILED BENF` (Failed Transaction Beneficiary CSV Export)
 - **Automated Report & Search Pipeline**:
-  1. Opens **Report → Beneficiary → Failed Transaction Beneficiary Report** (`/ebilling/failed-transaction-beneficiary-report`).
+  1. Opens **Report → Bill Wise Failed Report** (`/ebilling/failed-transaction-beneficiary-report`).
   2. Paginates through all pages of the report table and collects every unique **Bill Number**.
   3. Opens **JIT-Billing → Bill/FTO Search** (`/ebilling/bill-fto-search`).
   4. For each collected Bill Number: selects **Bill No**, enters the Bill Number into the search input, clicks **Search**, opens **Track** on the matching row, clicks **View List** in the **Failure Beneficiary List** panel, and paginates through all rows inside the **Failed Beneficiary List** dialog.
@@ -85,7 +85,7 @@ A Tampermonkey userscript (**v2.6**) for automating repetitive billing workflows
 
 ### Printing / Downloading Bill PDFs
 1. Switch to the **BILL PRINT** tab.
-2. Check the PDF types you want to include (`TR 26A PDF`, `BILL DETAILS`, `ECS`, `VOUCHER DETAILS`).
+2. Check the PDF types you want to include (`TR 26A PDF`, `SANCTION DETAILS`, `ECS`, `VOUCHER DETAILS`).
 3. Choose an **Output Mode**:
    - **Single Merged PDF (with blank separator)** → click **Merge & Open PDF**, then view in the opened tab or use **Open Merged PDF** / **Download PDF**.
    - **Separate PDF per Bill** → click **Download Bill PDFs** to save each bill as `<BillNo>.pdf` in your Downloads folder.
@@ -118,7 +118,7 @@ Timing and document options are defined at the top of [`WBJIT_AUTOMATOR.js`](./W
 
 | Constant | Default | Description |
 | --- | --- | --- |
-| `TARGET_OPTIONS` | `['TR 26A PDF', 'BILL DETAILS', 'ECS', 'VOUCHER DETAILS']` | PDF dropdown options to fetch and merge |
+| `TARGET_OPTIONS` | `['TR 26A PDF', 'SANCTION DETAILS', 'ECS', 'VOUCHER DETAILS']` | PDF dropdown options to fetch and merge |
 | `PDF_TIMEOUT_MS` | `20000` | Timeout (ms) waiting for each PDF URL/blob capture and download |
 | `PDF_TIMEOUT_RETRIES` | `2` | Automatic retries per PDF option when a wait/download times out |
 | `PAGE_TIMEOUT_MS` | `12000` | Timeout (ms) waiting for table pagination |
