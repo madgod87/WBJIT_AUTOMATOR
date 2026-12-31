@@ -25,6 +25,7 @@
     ];
 
     const PDF_TIMEOUT_MS = 20000;
+    const PDF_TIMEOUT_RETRIES = 2;
     const PAGE_TIMEOUT_MS = 12000;
     const STEP_TIMEOUT_MS = 15000;
     const STEP_DELAY_MS = 600;
@@ -347,15 +348,29 @@
         return bills;
     }
 
-    async function fetchPdfBytes(url) {
-        const res = await fetch(url, { credentials: 'include' });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const buffer = await res.arrayBuffer();
-        const header = new TextDecoder().decode(buffer.slice(0, 5));
-        if (!header.startsWith('%PDF-')) {
-            throw new Error('Response is not a valid PDF');
+    /**
+     * Fetches a PDF URL with an abort timeout and validates its %PDF- header.
+     */
+    async function fetchPdfBytes(url, timeoutMs = PDF_TIMEOUT_MS) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+            const res = await fetch(url, { credentials: 'include', signal: controller.signal });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const buffer = await res.arrayBuffer();
+            const header = new TextDecoder().decode(buffer.slice(0, 5));
+            if (!header.startsWith('%PDF-')) {
+                throw new Error('Response is not a valid PDF');
+            }
+            return buffer;
+        } catch (err) {
+            if (err && err.name === 'AbortError') {
+                throw new Error('Timed out downloading PDF');
+            }
+            throw err;
+        } finally {
+            clearTimeout(timer);
         }
-        return buffer;
     }
 
     function waitForCapturedPdf(timeoutMs) {
@@ -997,6 +1012,57 @@
         return downloadedBills;
     }
 
+    /**
+     * Fetches a single bill PDF option, retrying up to PDF_TIMEOUT_RETRIES times on timeout.
+     */
+    async function fetchBillOptionPdfWithRetry(bill, optName, statusBase) {
+        const maxAttempts = 1 + PDF_TIMEOUT_RETRIES;
+
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+            const retryLabel = attempt > 1 ? ` (Auto-retry ${attempt - 1}/${PDF_TIMEOUT_RETRIES})` : '';
+            setStatus(`${statusBase}\nFetching: ${optName}${retryLabel}...`);
+
+            if (attempt > 1 && isLoaderVisible()) {
+                await waitForLoaderDone(5000);
+            }
+
+            // Close any leftover dropdown panel before reopening for this attempt
+            if (document.querySelector('body > div.p-dropdown-panel, .p-overlay .p-dropdown-panel')) {
+                document.body.click();
+                await sleep(150);
+            }
+
+            bill.dropdown.scrollIntoView({ block: 'center' });
+            bill.dropdown.click();
+
+            const items = await waitForDropdownItems();
+            const targetItem = items.find(li => li.textContent.trim().toUpperCase().includes(optName));
+
+            if (!targetItem) {
+                document.body.click();
+                throw new Error('Option not found');
+            }
+
+            try {
+                captureResolver = null;
+                const pdfUrlPromise = waitForCapturedPdf(PDF_TIMEOUT_MS);
+                targetItem.click();
+
+                const pdfUrl = await pdfUrlPromise;
+                return await fetchPdfBytes(pdfUrl, PDF_TIMEOUT_MS);
+            } catch (err) {
+                captureResolver = null;
+                const isTimeout = err && /timed out/i.test(err.message);
+                if (!isTimeout || attempt >= maxAttempts || shouldStop) {
+                    throw err;
+                }
+                setStatus(`${statusBase}\n${optName} timed out — retrying (${attempt}/${PDF_TIMEOUT_RETRIES})...`);
+                await sleep(STEP_DELAY_MS);
+                if (shouldStop) throw err;
+            }
+        }
+    }
+
     async function runPrintBatch(isRetryMode) {
         if (isRunning) return;
         if (!document.querySelector('ebilling-generated-bills')) {
@@ -1064,28 +1130,10 @@
                     for (const optName of optsToFetch) {
                         if (shouldStop) break;
                         const prefix = isRetryMode ? 'RETRY | ' : '';
-                        setStatus(`${prefix}Page ${pageNum} | Bill ${processedBills.size}/${totalBillsToVisit}: ${bill.billNo}\nFetching: ${optName}...`);
+                        const statusBase = `${prefix}Page ${pageNum} | Bill ${processedBills.size}/${totalBillsToVisit}: ${bill.billNo}`;
 
                         try {
-                            bill.dropdown.scrollIntoView({ block: 'center' });
-                            bill.dropdown.click();
-
-                            const items = await waitForDropdownItems();
-                            const targetItem = items.find(li => li.textContent.trim().toUpperCase().includes(optName));
-
-                            if (!targetItem) {
-                                document.body.click();
-                                newFailures.push({ billNo: bill.billNo, optName, reason: 'Option not found' });
-                                await sleep(STEP_DELAY_MS);
-                                continue;
-                            }
-
-                            const pdfUrlPromise = waitForCapturedPdf(PDF_TIMEOUT_MS);
-                            targetItem.click();
-
-                            const pdfUrl = await pdfUrlPromise;
-                            const pdfBytes = await fetchPdfBytes(pdfUrl);
-
+                            const pdfBytes = await fetchBillOptionPdfWithRetry(bill, optName, statusBase);
                             fetchedPdfs.set(pdfKey(bill.billNo, optName), pdfBytes);
                             recoveredBills.add(bill.billNo);
                             newlyFetched++;

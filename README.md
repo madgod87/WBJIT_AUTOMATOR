@@ -24,7 +24,7 @@ A Tampermonkey userscript (**v2.6**) for automating repetitive billing workflows
   - **Separate PDF per Bill (`<BillNo>.pdf` in Downloads)**: Merges each bill's selected PDFs into its own `<BillNo>.pdf` file (sanitizing unsupported filename characters) and downloads them sequentially with a `450ms` gap (`DOWNLOAD_GAP_MS`).
 - **Silent New-Tab Interception**: Temporarily intercepts `window.open` and `HTMLAnchorElement.prototype.click` during capture so PDFs are fetched in the background with your active session (`credentials: 'include'`) without spawning dozens of browser tabs.
 - **PDF Validation**: Validates the `%PDF-` header on each response before merging.
-- **Retry Failed**: Tracks any failed PDF fetches with their failure reason and lets you re-run only the failed items (re-merging the full batch or downloading only the recovered bills in separate mode).
+- **Retry Failed**: Automatically retries timed-out PDF waits/downloads up to 2 additional times (`PDF_TIMEOUT_RETRIES`, 20s timeout per attempt), and tracks any remaining failed PDF fetches with their failure reason so you can re-run only the failed items (re-merging the full batch or downloading only the recovered bills in separate mode).
 
 ### Module 2: `BILL SUBMIT` (Verify Steps 2–6 & Forward)
 - **Confirmation Prompt**: Prompts for confirmation before submitting the selected bills.
@@ -119,7 +119,8 @@ Timing and document options are defined at the top of [`WBJIT_AUTOMATOR.js`](./W
 | Constant | Default | Description |
 | --- | --- | --- |
 | `TARGET_OPTIONS` | `['TR 26A PDF', 'BILL DETAILS', 'ECS', 'VOUCHER DETAILS']` | PDF dropdown options to fetch and merge |
-| `PDF_TIMEOUT_MS` | `20000` | Timeout (ms) waiting for each PDF URL/blob capture |
+| `PDF_TIMEOUT_MS` | `20000` | Timeout (ms) waiting for each PDF URL/blob capture and download |
+| `PDF_TIMEOUT_RETRIES` | `2` | Automatic retries per PDF option when a wait/download times out |
 | `PAGE_TIMEOUT_MS` | `12000` | Timeout (ms) waiting for table pagination |
 | `STEP_TIMEOUT_MS` | `15000` | Timeout (ms) waiting for UI elements, steps, and loaders |
 | `STEP_DELAY_MS` | `600` | Delay (ms) between consecutive PDF fetches / failed bill lookups |
