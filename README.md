@@ -48,7 +48,7 @@ A Tampermonkey userscript (**v2.6**) for automating repetitive billing workflows
 
 ### Module 4: `FAILED BENF` (Failed Transaction Beneficiary CSV Export)
 - **Automated Report & Search Pipeline**:
-  1. Opens **Report → Bill Wise Failed Report** (`/ebilling/failed-transaction-beneficiary-report`).
+  1. Opens **Report → Payments → Bill Wise Failed Report** (`/ebilling/failed-transaction-beneficiary-report`).
   2. Paginates through all pages of the report table and collects every unique **Bill Number**.
   3. Opens **JIT-Billing → Bill/FTO Search** (`/ebilling/bill-fto-search`).
   4. For each collected Bill Number: selects **Bill No**, enters the Bill Number into the search input, clicks **Search**, opens **Track** on the matching row, clicks **View List** in the **Failure Beneficiary List** panel, and paginates through all rows inside the **Failed Beneficiary List** dialog.

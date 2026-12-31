@@ -246,8 +246,8 @@
     }
 
     /**
-     * Navigates to the failed bill/beneficiary report via Report -> Bill Wise Failed Report
-     * (falling back to Report -> Beneficiary if the legacy nested submenu is present).
+     * Navigates to the failed bill/beneficiary report via Report -> Payments -> Bill Wise Failed Report
+     * (supporting direct links and legacy Report -> Beneficiary fallback).
      */
     async function navigateToFailedBeneficiaryReport() {
         const sidebarBtn = await waitForElement('button.sidebar-icon-btn[aria-label="Report"]', 8000);
@@ -266,11 +266,12 @@
         const firstMatch = await waitForElement(() => {
             const directLink = findReportLink();
             if (directLink) return { type: 'link', el: directLink };
-            const parent = Array.from(document.querySelectorAll('.floating-submenu div.submenu-link.submenu-link--parent'))
-                .find(el => el.textContent.trim().toLowerCase().includes('beneficiary'));
+            const parents = Array.from(document.querySelectorAll('.floating-submenu div.submenu-link.submenu-link--parent'));
+            const parent = parents.find(el => el.textContent.trim().toLowerCase().includes('payments')) ||
+                parents.find(el => el.textContent.trim().toLowerCase().includes('beneficiary'));
             return parent ? { type: 'parent', el: parent } : null;
         }, 6000);
-        if (!firstMatch) throw new Error('Submenu "Bill Wise Failed Report" link not found');
+        if (!firstMatch) throw new Error('Submenu "Payments" / "Bill Wise Failed Report" not found');
 
         let reportLink = firstMatch.type === 'link' ? firstMatch.el : null;
         if (firstMatch.type === 'parent') {
@@ -670,7 +671,7 @@
                 <!-- FAILED BENF Controls -->
                 <div id="wbjit-panel-failed" style="display:none;">
                     <div class="wbjit-info-box">
-                        Opens <b>Report → Bill Wise Failed Report</b>, collects all failed Bill Numbers across every page, searches each in <b>Bill/FTO Search</b>, extracts failed beneficiary details, and exports a single <b>CSV</b>.
+                        Opens <b>Report → Payments → Bill Wise Failed Report</b>, collects all failed Bill Numbers across every page, searches each in <b>Bill/FTO Search</b>, extracts failed beneficiary details, and exports a single <b>CSV</b>.
                     </div>
                     <div class="wbjit-btn-row">
                         <button id="wbjit-start-failed" class="wbjit-btn">Fetch &amp; Export CSV</button>
@@ -1627,7 +1628,7 @@
         const failedBills = [];
 
         try {
-            // 1. Open Report -> Bill Wise Failed Report
+            // 1. Open Report -> Payments -> Bill Wise Failed Report
             setStatus('Failed Benf: Opening Bill Wise Failed Report...');
             await navigateToFailedBeneficiaryReport();
             if (shouldStop) return;
